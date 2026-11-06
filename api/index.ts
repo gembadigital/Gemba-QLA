@@ -2,12 +2,14 @@ import express from "express";
 import { getClaude, createMessage, textOf, friendlyClaudeError } from "../lib/claude.js";
 import dotenv from "dotenv";
 import { registerCostStructureRoute } from "../lib/costStructure.js";
+import { registerDbRoutes } from "../lib/dbRoutes.js";
 
 dotenv.config();
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "4mb" }));
 registerCostStructureRoute(app);
+registerDbRoutes(app);
 
 /** UI sohbet geçmişini Claude mesaj biçimine çevirir: ilk mesaj kullanıcı olmalı, boş mesajlar atılır */
 function toClaudeMessages(messages: any[]): { role: "user" | "assistant"; content: string }[] {

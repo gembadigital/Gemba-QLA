@@ -1457,7 +1457,8 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
         investmentNeed: Math.round((qla.recommended.budget || 0) * activeRate),
         paybackPeriod: qla.recommended.paybackExpMonths,
         notes: notlar,
-      }
+      },
+      cloudStamp.current
     );
 
     // Save calculated savings list dynamically (converted to TL for reporting)

@@ -1,6 +1,6 @@
-// Gemba QLA Relational Hybrid Local & Supabase Cloud Database
+// Gemba QLA: yerel önbellek (localStorage) + bulut veritabanı (Neon, sunucudaki /api/db uçları üzerinden)
 // Implements a normalized relational structure linked by CompanyID (Foreign Key)
-import { getSupabase, isSupabaseConfigured, saveSupabaseCredentials, getSupabaseConfig } from './lib/supabase';
+import { dbApi, dbWrite, enc } from './lib/dbApi';
 
 export interface Company {
   companyId: string; // UUID
@@ -322,27 +322,25 @@ export function seedInitialDatabase() {
   }
 }
 
+// Henüz bitmemiş "yeni firma" yazımları: firma buluta yazılmadan sürümü okunursa (null → 0)
+// ilk kayıt yanlışlıkla "başka cihazda güncellenmiş" sayılıp kullanıcının değişikliği atılıyordu.
+const pendingCreates = new Map<string, Promise<unknown>>();
+const awaitPendingCreate = async (companyId: string) => {
+  const p = pendingCreates.get(companyId);
+  if (p) await p;
+};
+
 // Database Operations
 export const GembaDB = {
   // ─── ORTAK AYARLAR (tüm cihazlarda aynı: app_settings tablosu) ───
   async getSetting<T>(key: string): Promise<T | null> {
-    const client = getSupabase();
-    if (!client) return null;
-    try {
-      const { data, error } = await client.from('app_settings').select('value').eq('key', key).maybeSingle();
-      if (error || !data) return null;
-      return data.value as T;
-    } catch (e) {
-      return null;
-    }
+    const r = await dbApi<{ value: T | null }>('GET', `/settings/${enc(key)}`);
+    return r.ok ? (r.data?.value ?? null) : null;
   },
 
   async saveSetting(key: string, value: unknown): Promise<boolean> {
-    const client = getSupabase();
-    if (!client) return false;
-    const { error } = await client.from('app_settings').upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
-    if (error) console.warn('[Ayar kaydı başarısız]', key, error.message);
-    return !error;
+    const r = await dbWrite(`Ayar kaydı ${key}`, 'PUT', `/settings/${enc(key)}`, { value });
+    return r.ok;
   },
 
   // Get all companies from local storage
@@ -366,20 +364,14 @@ export const GembaDB = {
   // ─── BI-DIRECTIONAL CLOUD SYNC METHODS FOR TABLET & PC ───
   async syncCompaniesFromCloud(): Promise<Company[]> {
     seedInitialDatabase();
-    const client = getSupabase();
-    if (!client) return this.getCompanies(true);
-
     try {
-      // 1. Fetch Companies
-      const { data: cloudCompData, error: compErr } = await client
-        .from('companies')
-        .select('*')
-        .order('updated_at', { ascending: false });
-
-      if (compErr) {
-        console.warn('[Supabase Cloud Sync Error]', compErr.message);
+      // Tek istekte firmalar + ilişkili tablolar
+      const res = await dbApi<{ companies: any[]; operations: any[]; assessments: any[]; observations: any[] }>('GET', '/companies');
+      if (!res.ok || !res.data) {
+        console.warn('[Bulut eşitleme hatası]', res.status, (res.data as any)?.error || '');
         return this.getCompanies(true);
       }
+      const cloudCompData = res.data.companies;
 
       if (cloudCompData && Array.isArray(cloudCompData) && cloudCompData.length > 0) {
         const localCompanies = this.getCompanies(true);
@@ -403,7 +395,7 @@ export const GembaDB = {
         localStorage.setItem(KEYS.COMPANIES, JSON.stringify(mergedList));
 
         // 2. Fetch All Operation Data (relational payload)
-        const { data: allOps } = await client.from('operation_data').select('*');
+        const allOps = res.data.operations;
         if (allOps && Array.isArray(allOps) && allOps.length > 0) {
           const localOps: OperationData[] = JSON.parse(localStorage.getItem(KEYS.OPERATIONS) || '[]');
           const opMap = new Map<string, OperationData>();
@@ -417,7 +409,7 @@ export const GembaDB = {
         }
 
         // 3. Fetch All Assessments
-        const { data: allAssess } = await client.from('assessments').select('*');
+        const allAssess = res.data.assessments;
         if (allAssess && Array.isArray(allAssess) && allAssess.length > 0) {
           const localAssess: Assessment[] = JSON.parse(localStorage.getItem(KEYS.ASSESSMENTS) || '[]');
           const asMap = new Map<string, Assessment>();
@@ -440,7 +432,7 @@ export const GembaDB = {
         }
 
         // 4. Fetch All Observations
-        const { data: allObs } = await client.from('observations').select('*');
+        const allObs = res.data.observations;
         if (allObs && Array.isArray(allObs) && allObs.length > 0) {
           const fetchedObs: Observation[] = allObs.map((row: any) => ({
             observationId: row.observation_id,
@@ -459,23 +451,22 @@ export const GembaDB = {
         return mergedList;
       }
     } catch (e) {
-      console.warn('[Supabase Fetch Exception]', e);
+      console.warn('[Bulut eşitleme istisnası]', e);
     }
 
     return this.getCompanies(true);
   },
 
   async syncCompanyDetailsFromCloud(companyId: string): Promise<boolean> {
-    const client = getSupabase();
-    if (!client || !companyId) return false;
+    if (!companyId) return false;
 
     try {
+      await awaitPendingCreate(companyId);
+      const res = await dbApi<{ operation: any; assessment: any; observations: any[] }>('GET', `/companies/${enc(companyId)}`);
+      if (!res.ok || !res.data) return false;
+
       // 1. Operation Data & JSON state
-      const { data: opData } = await client
-        .from('operation_data')
-        .select('*')
-        .eq('company_id', companyId)
-        .maybeSingle();
+      const opData = res.data.operation;
 
       if (opData && opData.data_json) {
         const operations: OperationData[] = JSON.parse(localStorage.getItem(KEYS.OPERATIONS) || '[]');
@@ -490,11 +481,7 @@ export const GembaDB = {
       }
 
       // 2. Assessments
-      const { data: asData } = await client
-        .from('assessments')
-        .select('*')
-        .eq('company_id', companyId)
-        .maybeSingle();
+      const asData = res.data.assessment;
 
       if (asData) {
         const assessments: Assessment[] = JSON.parse(localStorage.getItem(KEYS.ASSESSMENTS) || '[]');
@@ -515,10 +502,7 @@ export const GembaDB = {
       }
 
       // 3. Observations
-      const { data: obsData } = await client
-        .from('observations')
-        .select('*')
-        .eq('company_id', companyId);
+      const obsData = res.data.observations;
 
       if (obsData && Array.isArray(obsData)) {
         const allObs: Observation[] = JSON.parse(localStorage.getItem(KEYS.OBSERVATIONS) || '[]');
@@ -556,22 +540,7 @@ export const GembaDB = {
         companies.push(company);
       }
       localStorage.setItem(KEYS.COMPANIES, JSON.stringify(companies));
-
-      const client = getSupabase();
-      if (client) {
-        client.from('companies').upsert({
-          company_id: company.companyId,
-          company_name: company.companyName,
-          sector: company.sector,
-          location: company.location,
-          consultant: company.consultant,
-          visit_date: company.visitDate,
-          status: company.status,
-          updated_at: new Date().toISOString()
-        }).then(({ error }) => {
-          if (error) console.warn('[Supabase Sync Company Error]', error.message);
-        });
-      }
+      // Buluta yazım ilgili uçlardan yapılır (createCompany / saveFullState / setCompanyStatus)
     } catch (e) {
       console.error('Error saving company', e);
     }
@@ -705,54 +674,32 @@ export const GembaDB = {
     operations.push(newOperation);
     localStorage.setItem(KEYS.OPERATIONS, JSON.stringify(operations));
 
-    // Save to Cloud
-    const client = getSupabase();
-    if (client) {
-      client.from('operation_data').upsert({
-        company_id: companyId,
-        turnover_lira: newOperation.turnoverLira,
-        copq_rate: newOperation.copqRate,
-        oee: newOperation.oee,
-        scrap_rate: newOperation.scrapRate,
-        rework_rate: newOperation.reworkRate,
-        overtime_rate: newOperation.overtimeRate,
-        lead_time: newOperation.leadTime,
-        covered_area: newOperation.coveredArea,
-        operators_count: newOperation.operatorsCount,
-        data_json: newOperation,
-        created_at: now
-      }).then(({ error }) => {
-        if (error) console.warn('[Supabase Create Company Error]', error.message);
-      });
-    }
+    // Save to Cloud: firma + boş ölçüm kaydı tek işlemde
+    const createReq = dbWrite('Firma oluşturma', 'POST', `/companies/${enc(companyId)}`, { company: newCompany, operation: newOperation })
+      .finally(() => pendingCreates.delete(companyId));
+    pendingCreates.set(companyId, createReq);
 
     return newCompany;
   },
 
   // Firmanın buluttaki son güncellenme zamanı (ms); bulut yoksa / okunamazsa null
   async getCloudUpdatedAt(companyId: string): Promise<number | null> {
-    const client = getSupabase();
-    if (!client || !companyId) return null;
-    try {
-      const { data, error } = await client
-        .from('companies')
-        .select('updated_at')
-        .eq('company_id', companyId)
-        .maybeSingle();
-      if (error || !data?.updated_at) return null;
-      const t = Date.parse(data.updated_at);
-      return Number.isFinite(t) ? t : null;
-    } catch {
-      return null;
-    }
+    if (!companyId) return null;
+    await awaitPendingCreate(companyId);
+    const r = await dbApi<{ updatedAt: string | null }>('GET', `/companies/${enc(companyId)}/updated-at`);
+    if (!r.ok || !r.data?.updatedAt) return null;
+    const t = Date.parse(r.data.updatedAt);
+    return Number.isFinite(t) ? t : null;
   },
 
-  // Save full state of loaded company (Local + Supabase Cloud). Yazılan updated_at zamanını (ms) döner.
+  // Save full state of loaded company (yerel + bulut). Yazılan updated_at zamanını (ms) döner.
   saveFullState(
     companyId: string,
     companyFields: Partial<Company>,
     operationFields: Partial<OperationData>,
-    assessmentFields: Partial<Assessment>
+    assessmentFields: Partial<Assessment>,
+    /** Buluttan okunan son updated_at (ms). Sunucu, buluttaki kayıt bundan yeniyse yazmaz (409). */
+    expectedUpdatedAt?: number
   ): number {
     const now = new Date().toISOString();
     try {
@@ -860,55 +807,24 @@ export const GembaDB = {
       }
       localStorage.setItem(KEYS.ASSESSMENTS, JSON.stringify(assessments));
 
-      // 4. Cloud Sync to Supabase
-      const client = getSupabase();
+      // 4. Buluta yaz (sürüm kontrollü)
       const companyName = companyFields.companyName || (cIdx > -1 ? companies[cIdx].companyName : '');
       // Firma adı bilinmiyorsa (veri yüklenmemiş) buluttaki kayda hiç dokunma
-      if (client && companyName.trim()) {
-        // Company
-        client.from('companies').upsert({
-          company_id: companyId,
-          company_name: companyName,
-          sector: companyFields.sector || (cIdx > -1 ? companies[cIdx].sector : 'Genel İmalat'),
-          location: companyFields.location || (cIdx > -1 ? companies[cIdx].location : ''),
-          consultant: companyFields.consultant || (cIdx > -1 ? companies[cIdx].consultant : ''),
-          visit_date: companyFields.visitDate || (cIdx > -1 ? companies[cIdx].visitDate : now.split('T')[0]),
-          status: companyFields.status || (cIdx > -1 ? companies[cIdx].status : 'Active'),
-          updated_at: now
-        }, { onConflict: 'company_id' }).then(({ error }) => {
-          if (error) console.warn('[Supabase Sync FullState Company Error]', error.message);
-        });
-
-        // Operation Data
-        client.from('operation_data').upsert({
-          company_id: companyId,
-          turnover_lira: updatedOp.turnoverLira,
-          copq_rate: updatedOp.copqRate,
-          oee: updatedOp.oee,
-          scrap_rate: updatedOp.scrapRate,
-          rework_rate: updatedOp.reworkRate,
-          overtime_rate: updatedOp.overtimeRate,
-          lead_time: updatedOp.leadTime,
-          covered_area: updatedOp.coveredArea,
-          operators_count: updatedOp.operatorsCount,
-          data_json: updatedOp,
-          created_at: now
-        }, { onConflict: 'company_id' }).then(({ error }) => {
-          if (error) console.warn('[Supabase Sync FullState Operation Error]', error.message);
-        });
-
-        // Assessment
-        client.from('assessments').upsert({
-          assessment_id: updatedAs.assessmentId,
-          company_id: companyId,
-          overall_score: updatedAs.overallScore,
-          potential_saving: updatedAs.potentialSaving,
-          investment_need: updatedAs.investmentNeed,
-          payback_period: updatedAs.paybackPeriod,
-          notes: updatedAs.notes,
-          created_at: updatedAs.createdDate
-        }, { onConflict: 'company_id' }).then(({ error }) => {
-          if (error) console.warn('[Supabase Sync FullState Assessment Error]', error.message);
+      if (companyName.trim()) {
+        const base = cIdx > -1 ? companies[cIdx] : null;
+        dbWrite('Firma kaydı', 'PUT', `/companies/${enc(companyId)}/state`, {
+          company: {
+            companyName,
+            sector: companyFields.sector || base?.sector || 'Genel İmalat',
+            location: companyFields.location || base?.location || '',
+            consultant: companyFields.consultant || base?.consultant || '',
+            visitDate: companyFields.visitDate || base?.visitDate || now.split('T')[0],
+            status: companyFields.status || base?.status || 'Active',
+          },
+          operation: updatedOp,
+          assessment: updatedAs,
+          updatedAt: now,
+          expectedUpdatedAt,
         });
       }
 
@@ -932,12 +848,7 @@ export const GembaDB = {
     const observations: Observation[] = JSON.parse(localStorage.getItem(KEYS.OBSERVATIONS) || '[]');
     localStorage.setItem(KEYS.OBSERVATIONS, JSON.stringify(observations.filter(o => o.companyId !== companyId)));
 
-    const client = getSupabase();
-    if (client) {
-      client.from('companies').delete().eq('company_id', companyId).then(({ error }) => {
-        if (error) console.warn('[Supabase Delete Company Error]', error.message);
-      });
-    }
+    dbWrite('Firma silme', 'DELETE', `/companies/${enc(companyId)}`);
   },
 
   // Archive a company
@@ -948,6 +859,7 @@ export const GembaDB = {
       companies[idx].status = 'Archived';
       companies[idx].updatedDate = new Date().toISOString();
       this.saveCompanyRecord(companies[idx]);
+      dbWrite('Arşivleme', 'PATCH', `/companies/${enc(companyId)}/status`, { status: 'Archived', updatedAt: companies[idx].updatedDate });
     }
   },
 
@@ -959,6 +871,7 @@ export const GembaDB = {
       companies[idx].status = 'Active';
       companies[idx].updatedDate = new Date().toISOString();
       this.saveCompanyRecord(companies[idx]);
+      dbWrite('Geri yükleme', 'PATCH', `/companies/${enc(companyId)}/status`, { status: 'Active', updatedAt: companies[idx].updatedDate });
     }
   },
 
@@ -1086,21 +999,7 @@ export const GembaDB = {
     observations.push(newObs);
     localStorage.setItem(KEYS.OBSERVATIONS, JSON.stringify(observations));
 
-    const client = getSupabase();
-    if (client) {
-      client.from('observations').upsert({
-        observation_id: newObs.observationId,
-        company_id: companyId,
-        category: newObs.category,
-        finding: newObs.finding,
-        improvement: newObs.improvement,
-        priority: newObs.priority,
-        impact: newObs.impact,
-        created_at: now
-      }).then(({ error }) => {
-        if (error) console.warn('[Supabase Add Obs Error]', error.message);
-      });
-    }
+    dbWrite('Bulgu ekleme', 'PUT', `/observations/${enc(newObs.observationId)}`, { observation: newObs });
 
     return newObs;
   },
@@ -1112,30 +1011,19 @@ export const GembaDB = {
       observations[idx] = observation;
       localStorage.setItem(KEYS.OBSERVATIONS, JSON.stringify(observations));
 
-      const client = getSupabase();
-      if (client) {
-        client.from('observations').upsert({
-          observation_id: observation.observationId,
-          company_id: observation.companyId,
-          category: observation.category,
-          finding: observation.finding,
-          improvement: observation.improvement,
-          priority: observation.priority,
-          impact: observation.impact,
-          created_at: observation.createdDate
-        });
-      }
+      dbWrite('Bulgu güncelleme', 'PUT', `/observations/${enc(observation.observationId)}`, { observation });
     }
   },
 
   deleteObservation(observationId: string): void {
     const observations: Observation[] = JSON.parse(localStorage.getItem(KEYS.OBSERVATIONS) || '[]');
+    const target = observations.find(o => o.observationId === observationId);
     const filtered = observations.filter(o => o.observationId !== observationId);
     localStorage.setItem(KEYS.OBSERVATIONS, JSON.stringify(filtered));
 
-    const client = getSupabase();
-    if (client) {
-      client.from('observations').delete().eq('observation_id', observationId);
+    // Firma kapsamı bilinmiyorsa bulutta silme yapılmaz
+    if (target?.companyId) {
+      dbWrite('Bulgu silme', 'DELETE', `/observations/${enc(observationId)}?companyId=${enc(target.companyId)}`);
     }
   },
 
@@ -1156,21 +1044,8 @@ export const GembaDB = {
       filtered.push(...savingsList);
       localStorage.setItem(KEYS.SAVINGS, JSON.stringify(filtered));
 
-      const client = getSupabase();
-      if (client && savingsList.length > 0) {
-        client.from('proposals').upsert(savingsList.map(s => ({
-          proposal_id: s.savingId,
-          company_id: companyId,
-          selected_option: s.savingType,
-          budget_try: s.currentCost,
-          annual_gain_min: s.annualSaving,
-          annual_gain_max: s.futureCost,
-          roi_min: s.roi,
-          roi_max: s.payback,
-          created_at: s.createdDate || new Date().toISOString()
-        }))).then(({ error }) => {
-          if (error) console.warn('[Supabase Sync Proposals Error]', error.message);
-        });
+      if (savingsList.length > 0) {
+        dbWrite('Teklif listesi', 'PUT', `/companies/${enc(companyId)}/proposals`, { proposals: savingsList });
       }
     } catch (e) {
       console.error('Error saving savings', e);

@@ -6,7 +6,6 @@ import {
   Cloud, CloudOff, Database, Settings
 } from 'lucide-react';
 import { Company, GembaDB } from '../db';
-import { getSupabaseConfig, saveSupabaseCredentials } from '../lib/supabase';
 
 interface DashboardProps {
   onOpenCompany: (companyId: string) => void;
@@ -19,10 +18,6 @@ export default function Dashboard({ onOpenCompany, onNewCompanyCreated }: Dashbo
   // Companies list
   const [companies, setCompanies] = useState<Company[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [dbConfig, setDbConfig] = useState(() => getSupabaseConfig());
-  const [isDbModalOpen, setIsDbModalOpen] = useState(false);
-  const [dbUrl, setDbUrl] = useState(dbConfig.url);
-  const [dbKey, setDbKey] = useState(dbConfig.anonKey);
   
   // Filter/Search states
   const [search, setSearch] = useState('');

@@ -1,8 +1,11 @@
-const CACHE_NAME = 'gemba-partner-pwa-v2';
+const CACHE_NAME = 'gemba-qla-pwa-v3';
 const ASSETS = [
   '/',
   '/index.html',
-  '/manifest.json'
+  '/manifest.json',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

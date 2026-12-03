@@ -1918,7 +1918,7 @@ AÇIKLAMALAR & SÖZLEŞME NOTLARI:
                   <span className="bg-emerald-50 text-emerald-800 text-[9px] font-black px-2 py-0.5 rounded-full border border-emerald-200 uppercase tracking-widest">Çevrimdışı Modu Aktif</span>
                 </div>
                 <p className="text-xs sm:text-sm text-slate-500 leading-relaxed max-w-2xl font-semibold">
-                  Gemba Digital uygulamasını cihazınıza yükleyerek tam ekran, bağımsız bir program (PWA) olarak çalıştırın. İnternet kesintilerinde dahi fabrika sahalarında çevrimdışı ön analiz yapmaya ve teklif kurgulamaya devam edebilirsiniz!
+                  Gemba QLA uygulamasını cihazınıza yükleyerek tam ekran, bağımsız bir program (PWA) olarak çalıştırın. İnternet kesintilerinde dahi fabrika sahalarında çevrimdışı ön analiz yapmaya ve teklif kurgulamaya devam edebilirsiniz!
                 </p>
               </div>
             </div>

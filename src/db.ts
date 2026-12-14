@@ -51,6 +51,9 @@ export interface OperationData {
   /** Toplam fire alt başlıkları (%) — kalitesizlik oranına eklenir */
   prosesFireRate?: string;
   teknolojikFireRate?: string;
+  kaliteRetRate?: string;
+  /** Firmaya özel hedef OEE (%) — varsayılan yok */
+  targetOee?: string;
   /** Kısa süre yayında kalan ayrıntılı kalite yapısı; artık kullanılmıyor, kayıtta varsa olduğu gibi korunur */
   qualityItems?: unknown;
   legacyQualityMode?: string;
@@ -740,6 +743,8 @@ export const GembaDB = {
         reworkRate: operationFields.reworkRate ?? existingOp?.reworkRate ?? '',
         prosesFireRate: operationFields.prosesFireRate ?? existingOp?.prosesFireRate ?? '',
         teknolojikFireRate: operationFields.teknolojikFireRate ?? existingOp?.teknolojikFireRate ?? '',
+        kaliteRetRate: operationFields.kaliteRetRate ?? existingOp?.kaliteRetRate ?? '',
+        targetOee: operationFields.targetOee ?? existingOp?.targetOee ?? '',
         // Veri koruma: eski ayrıntılı kalite yapısı kayıtta varsa silinmez
         ...(existingOp?.qualityItems ? { qualityItems: existingOp.qualityItems } : {}),
         ...(existingOp?.legacyQualityMode ? { legacyQualityMode: existingOp.legacyQualityMode } : {}),

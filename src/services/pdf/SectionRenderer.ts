@@ -51,13 +51,13 @@ function qualityKpis(d: ReportData, lower: (v: number, ref: number) => boolean |
   };
   const v = (x: unknown) => (has(x) ? `%${tr(x as string)}` : 'Veri yok');
   const copq = q ? q.copqPct : num(op.copqRate);
-  const fire = q ? q.fireTotalPct : num(op.prosesFireRate) + num(op.teknolojikFireRate);
+  const fire = q ? q.fireTotalPct : num(op.prosesFireRate) + num(op.teknolojikFireRate) + num(op.kaliteRetRate);
   return [
     { name: 'Kalitesizlik oranı (COPQ)', ref: '%2,5', act: copq > 0 ? `%${fmtNum(copq, 2)}` : 'Veri yok', worse: lower(copq, 2.5), note: 'Hurda + rework + toplam fire' },
     { name: '  Hurda oranı', ref: '%0,5', act: v(op.scrapRate), worse: lower(num(op.scrapRate), 0.5), note: amt('hurda') },
     { name: '  Tamir / rework oranı', ref: '%1,0', act: v(op.reworkRate), worse: lower(num(op.reworkRate), 1), note: amt('rework') },
     { name: '  Toplam fire oranı', ref: '-', act: fire > 0 ? `%${fmtNum(fire, 2)}` : 'Veri yok', worse: null,
-      note: [has(op.prosesFireRate) ? `proses %${tr(op.prosesFireRate as string)}` : '', has(op.teknolojikFireRate) ? `teknolojik %${tr(op.teknolojikFireRate as string)}` : ''].filter(Boolean).join(' · ') },
+      note: [has(op.prosesFireRate) ? `proses %${tr(op.prosesFireRate as string)}` : '', has(op.teknolojikFireRate) ? `teknolojik %${tr(op.teknolojikFireRate as string)}` : '', has(op.kaliteRetRate) ? `kalite reti %${tr(op.kaliteRetRate as string)}` : ''].filter(Boolean).join(' · ') },
   ];
 }
 
@@ -432,7 +432,7 @@ export class SectionRenderer {
     const lower = (v: number, ref: number) => (v > 0 ? v > ref : null);
     const higher = (v: number, ref: number) => (v > 0 ? v < ref : null);
     const kpis: K[] = [
-      { name: 'Toplam ekipman etkinliği (OEE)', ref: '%85 (dünya standardı)', act: has(op.oee) ? `%${tr(op.oee)}` : 'Ölçülmüyor', worse: higher(num(op.oee), 85), note: 'Kullanılabilirlik × performans × kalite' },
+      { name: 'Toplam ekipman etkinliği (OEE)', ref: has(op.targetOee) ? `%${tr(op.targetOee)} (firma hedefi)` : 'Hedef girilmedi', act: has(op.oee) ? `%${tr(op.oee)}` : 'Ölçülmüyor', worse: has(op.targetOee) ? higher(num(op.oee), num(op.targetOee)) : null, note: 'Kullanılabilirlik × performans × kalite' },
       { name: 'Hat / proses verimliliği', ref: has(op.plannedEfficiency) ? `%${op.plannedEfficiency} (plan)` : '-', act: has(op.actualEfficiency) ? `%${tr(op.actualEfficiency)}` : 'Veri yok', worse: has(op.plannedEfficiency) ? higher(num(op.actualEfficiency), num(op.plannedEfficiency)) : null, note: 'Planlanana göre gerçekleşen' },
       ...qualityKpis(d, lower),
       { name: 'Fazla mesai oranı', ref: '%3,0', act: has(op.overtimeRate) ? `%${tr(op.overtimeRate)}` : 'Veri yok', worse: lower(num(op.overtimeRate), 3), note: '' },

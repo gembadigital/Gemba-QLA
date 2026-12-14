@@ -44,7 +44,9 @@ export function buildAnalysisText(op: OperationData, comp: Company, m?: ReportMe
   const sentences: string[] = [];
   sentences.push(`${comp.companyName || 'Firma'}${comp.sector ? `, ${comp.sector} sektöründe` : ''} gerçekleştirilen saha incelemesinde önemli iyileşme fırsatları tespit edilmiştir.`);
   if (q && q.totalLoss > 0) sentences.push(`Firmanın maliyet yapısı ve saha verileri üzerinden hesaplanan yıllık kayıp havuzu ${moneyShort(q.totalLoss, unit)} olup cironun %${q.lossPctOfTurnover.toLocaleString('tr-TR')}'ine karşılık gelmektedir.`);
-  if (oeeVal > 0) sentences.push(`Beyan edilen OEE %${oeeVal} seviyesinde olup dünya standardı olan %85'in gerisindedir.`);
+  const oeeTgt = num(op.targetOee);
+  if (oeeVal > 0 && oeeTgt > oeeVal) sentences.push(`Beyan edilen OEE %${oeeVal} seviyesinde olup firma için belirlenen %${oeeTgt} hedefinin gerisindedir.`);
+  else if (oeeVal > 0) sentences.push(`Beyan edilen OEE %${oeeVal} seviyesindedir.`);
   if (plannedEff > 0 && actualEff > 0 && actualEff < plannedEff) sentences.push(`Planlanan verimlilik %${plannedEff} iken gerçekleşen verimliliğin %${actualEff} seviyesinde kalması, iş gücü planlama ve süreç standartlaştırmada iyileştirme alanına işaret etmektedir.`);
   analysis.generalEvaluation = sentences.join(' ');
 

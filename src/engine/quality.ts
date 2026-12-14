@@ -1,21 +1,22 @@
 // ─── KALİTE KAYIPLARI (sade model) ──────────────────────────────────────────
 // Kalitesizlik oranı (%) = Hurda % + Rework % + Toplam fire %
-// Toplam fire % = Proses firesi % + Teknolojik fire %
+// Toplam fire % = Proses firesi % + Teknolojik fire % + Kalite reti %
 // Oranlar sahada beyan edilen yüzdelerdir; metrajdan/miktardan otomatik oranlama yapılmaz.
 // Maliyet:
 //  • Hurda   : oran × (Malzeme + %50 × (İşçilik + Enerji))  — işlenmiş parça çöpe gider
-//  • Fire    : oran × Malzeme                               — proses/teknolojik fire malzeme kaybıdır
+//  • Fire    : oran × Malzeme                               — proses/teknolojik fire ve kalite reti malzeme kaybıdır
 //  • Rework  : oran × %50 × (İşçilik + Enerji)              — yalnızca ek işçilik/enerji, ürünün tüm maliyeti değil
 // Hurda + fire "Hurda & Fire" kalemine, rework "Yeniden İşleme" kalemine gider (paket/ROI yapısı aynı kalır).
 // Boş alan = veri yok (hesaba girmez).
 
-export type QualityKind = 'hurda' | 'rework' | 'proses' | 'teknolojik';
+export type QualityKind = 'hurda' | 'rework' | 'proses' | 'teknolojik' | 'ret';
 
 export interface QualityRates {
   scrapPct: number;
   reworkPct: number;
   processFirePct?: number;
   techFirePct?: number;
+  retPct?: number;
 }
 
 export const QUALITY_LABELS: Record<QualityKind, string> = {
@@ -23,6 +24,7 @@ export const QUALITY_LABELS: Record<QualityKind, string> = {
   rework: 'Rework / Yeniden İşleme',
   proses: 'Proses Firesi',
   teknolojik: 'Teknolojik Fire',
+  ret: 'Kalite Reti',
 };
 
 export interface QualityLine {
@@ -36,7 +38,7 @@ export interface QualityLine {
 
 export interface QualityResult {
   lines: QualityLine[];
-  /** Proses + teknolojik fire (%) */
+  /** Proses + teknolojik fire + kalite reti (%) */
   fireTotalPct: number;
   /** Kalitesizlik oranı = hurda + rework + toplam fire (%) */
   copqPct: number;
@@ -63,7 +65,7 @@ export function computeQuality(
   const { malzeme, iscilik, enerji } = bases;
   const conv = iscilik + enerji;
   const scrap = pos(rates.scrapPct), rework = pos(rates.reworkPct);
-  const proses = pos(rates.processFirePct), tekno = pos(rates.techFirePct);
+  const proses = pos(rates.processFirePct), tekno = pos(rates.techFirePct), ret = pos(rates.retPct);
 
   const line = (kind: QualityKind, rate: number, amount: number, formula: string, base: number): QualityLine => {
     const hasData = rate > 0 && base > 0;
@@ -74,6 +76,7 @@ export function computeQuality(
       `Hurda ${pctTxt(scrap)} × (Malzeme + %${opts.scrapConversionShare * 100} × (İşçilik + Enerji))`, malzeme + conv),
     line('proses', proses, proses / 100 * malzeme, `Proses firesi ${pctTxt(proses)} × Malzeme`, malzeme),
     line('teknolojik', tekno, tekno / 100 * malzeme, `Teknolojik fire ${pctTxt(tekno)} × Malzeme`, malzeme),
+    line('ret', ret, ret / 100 * malzeme, `Kalite reti ${pctTxt(ret)} × Malzeme`, malzeme),
     line('rework', rework, rework / 100 * opts.reworkEffort * conv,
       `Rework ${pctTxt(rework)} × %${opts.reworkEffort * 100} × (İşçilik + Enerji)`, conv),
   ];
@@ -83,8 +86,8 @@ export function computeQuality(
   const materialLoss = sum(mat), reworkLoss = sum(rw);
   return {
     lines,
-    fireTotalPct: r2(proses + tekno),
-    copqPct: r2(scrap + rework + proses + tekno),
+    fireTotalPct: r2(proses + tekno + ret),
+    copqPct: r2(scrap + rework + proses + tekno + ret),
     materialLoss, materialHasData: mat.some(l => l.hasData),
     reworkLoss, reworkHasData: rw.some(l => l.hasData),
     total: materialLoss + reworkLoss,

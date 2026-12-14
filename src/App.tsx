@@ -333,6 +333,8 @@ export default function App() {
       const fromQi = (k: string) => (qi?.[k]?.method === 'oran' && qi?.[k]?.ratePct ? String(qi[k].ratePct) : '');
       setProsesFireRate(details.operation.prosesFireRate ?? fromQi('proses'));
       setTeknolojikFireRate(details.operation.teknolojikFireRate ?? fromQi('teknolojik'));
+      setKaliteRetRate(details.operation.kaliteRetRate ?? '');
+      setTargetOee(details.operation.targetOee ?? '');
       setOvertimeRate(details.operation.overtimeRate ?? '');
       setLeadTime(details.operation.leadTime ?? '');
       setStockUnits(details.operation.stockUnits || '');
@@ -439,6 +441,9 @@ export default function App() {
   const [reworkRate, setReworkRate] = useState('');
   const [prosesFireRate, setProsesFireRate] = useState('');
   const [teknolojikFireRate, setTeknolojikFireRate] = useState('');
+  const [kaliteRetRate, setKaliteRetRate] = useState('');
+  // Firmaya özel hedef OEE — varsayılan yok
+  const [targetOee, setTargetOee] = useState('');
   const [overtimeRate, setOvertimeRate] = useState(() => localStorage.getItem('gp_overtimeRate') ?? '');
   const [leadTime, setLeadTime] = useState(() => localStorage.getItem('gp_leadTime') ?? '');
   const [oee, setOee] = useState(() => localStorage.getItem('gp_oee') ?? '');
@@ -994,6 +999,8 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
     reworkPct: reworkRateNum,
     processFirePct: Number(String(prosesFireRate).replace(',', '.')) || 0,
     techFirePct: Number(String(teknolojikFireRate).replace(',', '.')) || 0,
+    retPct: Number(String(kaliteRetRate).replace(',', '.')) || 0,
+    oeeTargetPct: Number(String(targetOee).replace(',', '.')) || 0,
     productionUnit,
     overtimePct: overtimeRateNum,
     plannedEffPct: plannedEffNum,
@@ -1323,6 +1330,8 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
     setReworkRate('2.4');
     setProsesFireRate('');
     setTeknolojikFireRate('');
+    setKaliteRetRate('');
+    setTargetOee('80');
     setLeadTime('14');
     setOee('58');
     setCoveredArea('5000');
@@ -1358,6 +1367,8 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
 
       setProsesFireRate('');
       setTeknolojikFireRate('');
+      setKaliteRetRate('');
+      setTargetOee('');
       setScores(normalizeScores({}));
     }
   };
@@ -1391,6 +1402,8 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
         reworkRate,
         prosesFireRate,
         teknolojikFireRate,
+        kaliteRetRate,
+        targetOee,
         overtimeRate,
         leadTime,
         stockUnits,
@@ -1505,7 +1518,7 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
     return () => clearTimeout(t);
   }, [
     currentCompanyId, firmaAdi, sektor, adres, urunGrubu, calisanSayisi, vardiya, gorusulen, tarih, talepEdilenHizmet, notlar,
-    activeTab, currency, setupMachineCount, annualVolume, productionUnit, turnoverLira, plannedEfficiency, actualEfficiency, copqRate, scrapRate, reworkRate, prosesFireRate, teknolojikFireRate, overtimeRate, leadTime, stockUnits, stockValue, setupTimePct, breakdownPct, planRealizationPct, sustainYears, oee,
+    activeTab, currency, setupMachineCount, annualVolume, productionUnit, turnoverLira, plannedEfficiency, actualEfficiency, copqRate, scrapRate, reworkRate, prosesFireRate, teknolojikFireRate, kaliteRetRate, targetOee, overtimeRate, leadTime, stockUnits, stockValue, setupTimePct, breakdownPct, planRealizationPct, sustainYears, oee,
     coveredArea, operatorsCount, setupFrequency, setupDuration, affectedOpsSetup, grossLaborCost,
     wizardGrossSalary, wizardSgkRate, wizardYemek, wizardServis, wizardSeveranceRate, wizardLeaveRate, wizardSideBenefits,
     costPropMaterial, costPropLabor, costPropEnergy, costPropMaintenance, costPropOverhead, costPropProfit,
@@ -3155,10 +3168,10 @@ AÇIKLAMALAR & SÖZLEŞME NOTLARI:
                       <div className="flex flex-col gap-1.5">
                         <label className="text-[10px] font-black text-slate-500 tracking-wider uppercase">Toplam Fire Oranı (%)</label>
                         <div className="relative">
-                          <input type="text" disabled value={fireTotalPct > 0 ? String(fireTotalPct) : ''} className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 font-bold text-slate-600 cursor-not-allowed" title="Proses firesi + Teknolojik fire" />
+                          <input type="text" disabled value={fireTotalPct > 0 ? String(fireTotalPct) : ''} className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 font-bold text-slate-600 cursor-not-allowed" title="Proses firesi + Teknolojik fire + Kalite reti" />
                           <span className="absolute right-2 top-2 text-[8px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">Otomatik</span>
                         </div>
-                        <p className="text-[9.5px] text-slate-400 font-semibold italic">* Proses + Teknolojik fire</p>
+                        <p className="text-[9.5px] text-slate-400 font-semibold italic">* Proses + Teknolojik fire + Kalite reti</p>
                       </div>
                       <div className="flex flex-col gap-1.5">
                         <label className="text-[10px] font-black text-slate-600 tracking-wider uppercase">Proses Firesi (%)</label>
@@ -3169,6 +3182,11 @@ AÇIKLAMALAR & SÖZLEŞME NOTLARI:
                         <label className="text-[10px] font-black text-slate-600 tracking-wider uppercase">Teknolojik Fire (%)</label>
                         <input type="number" step="0.1" min="0" max="100" value={teknolojikFireRate} onChange={e => setTeknolojikFireRate(e.target.value)} className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650" />
                         <p className="text-[9.5px] text-slate-400 font-semibold italic">Yöntemden gelen fire (kesim payı, çapak, ilk ayar)</p>
+                      </div>
+                      <div className="flex flex-col gap-1.5 sm:col-start-2">
+                        <label className="text-[10px] font-black text-slate-600 tracking-wider uppercase">Kalite Reti (%)</label>
+                        <input type="number" step="0.1" min="0" max="100" value={kaliteRetRate} onChange={e => setKaliteRetRate(e.target.value)} className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650" />
+                        <p className="text-[9.5px] text-slate-400 font-semibold italic">Kalite kontrolde reddedilen ürün</p>
                       </div>
                     </div>
                   </div>
@@ -3181,6 +3199,11 @@ AÇIKLAMALAR & SÖZLEŞME NOTLARI:
                       onChange={e => setOee(e.target.value)}
                       className="border border-slate-200 rounded-xl px-3.5 py-3 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650 bg-stone-50/20 font-semibold text-slate-800"
                     />
+                    <label className="flex flex-col gap-1 text-[10px] font-extrabold text-slate-600 uppercase tracking-wider mt-1">
+                      Hedef OEE (%) — firmaya özel
+                      <input type="number" step="0.1" min="0" max="100" value={targetOee} onChange={e => setTargetOee(e.target.value)} placeholder="Girilmezse OEE açığından kapasite kaybı hesaplanmaz"
+                        className="border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 normal-case tracking-normal" />
+                    </label>
                     <div className="grid grid-cols-2 gap-2 mt-1">
                       <label className="flex flex-col gap-1 text-[10px] font-extrabold text-slate-600 uppercase tracking-wider">
                         Setup Kaybı (% süre)

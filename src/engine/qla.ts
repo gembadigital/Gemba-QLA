@@ -22,8 +22,6 @@ export const ASSUMPTIONS = {
   weeksPerYear: 50,
   /** Aylık brüt maliyetten saatlik işçiliğe geçiş */
   hoursPerMonth: 180,
-  /** OEE için dünya standardı hedef */
-  oeeTarget: 85,
   /** OEE bileşenleri girildiğinde performans için dünya standardı */
   performanceTarget: 0.95,
   /** Bu değerin altındaki ayrıştırılmış performans veri tutarsızlığına işaret eder */
@@ -138,6 +136,10 @@ export interface QlaInput {
   processFirePct?: number;
   /** Teknolojik fire (%) — toplam fire alt başlığı */
   techFirePct?: number;
+  /** Kalite reti (%) — toplam fire alt başlığı */
+  retPct?: number;
+  /** Firmaya özel hedef OEE (%). Varsayılan yok: girilmezse OEE açığından kapasite kaybı hesaplanmaz. */
+  oeeTargetPct?: number;
   /** Üretim birimi (Adet/Kg…) — OEE kalite bileşeni yalnızca bu birimdeki oranlardan */
   productionUnit?: string;
   overtimePct: number;
@@ -300,14 +302,14 @@ export function computeQla(input: QlaInput): QlaResult {
 
   // 2–3) Kalite kayıpları: hurda + proses/teknolojik fire → "Hurda & Fire"; rework → "Yeniden İşleme"
   const quality = computeQuality(
-    { scrapPct: input.scrapPct, reworkPct: input.reworkPct, processFirePct: input.processFirePct, techFirePct: input.techFirePct },
+    { scrapPct: input.scrapPct, reworkPct: input.reworkPct, processFirePct: input.processFirePct, techFirePct: input.techFirePct, retPct: input.retPct },
     { malzeme, iscilik, enerji },
     { scrapConversionShare: A.scrapConversionShare, reworkEffort: A.reworkEffort });
   const qFormula = (kinds: string[]) => {
     const parts = quality.lines.filter(l => kinds.includes(l.kind) && l.hasData);
     return parts.map(l => l.formula).join(' + ');
   };
-  add('hurda', quality.materialLoss, quality.materialHasData, qFormula(['hurda', 'proses', 'teknolojik']), 'Hurda / fire oranı');
+  add('hurda', quality.materialLoss, quality.materialHasData, qFormula(['hurda', 'proses', 'teknolojik', 'ret']), 'Hurda / fire oranı');
   add('kalite', quality.reworkLoss, quality.reworkHasData, qFormula(['rework']), 'Rework oranı');
 
   // 4) Fazla mesai: sadece prim kısmı kayıptır
@@ -338,7 +340,8 @@ export function computeQla(input: QlaInput): QlaResult {
     : machines > 0 ? Math.min(1, annualHours / (machines * A.machineHoursPerYear)) : 0;
   const oee = pos(input.oeePct);
   const breakdownShare = Math.min(1, pos(input.breakdownPct ?? 0) / 100);
-  const oeeGapShare = oee > 0 && oee < A.oeeTarget ? (A.oeeTarget - oee) / A.oeeTarget : 0;
+  const oeeTarget = Math.min(100, pos(input.oeeTargetPct ?? 0));
+  const oeeGapShare = oee > 0 && oeeTarget > oee ? (oeeTarget - oee) / oeeTarget : 0;
   // Kullanılabilirlik bileşenleri bilinirse OEE ayrıştırılır (OEE = K × P × Kalite); kalite kaybı hurda/rework'te sayılır
   const decomposed = oee > 0 && (setupTimePct > 0 || breakdownShare > 0);
   const availability = Math.max(0.05, 1 - setupShare - breakdownShare);
@@ -346,12 +349,22 @@ export function computeQla(input: QlaInput): QlaResult {
   const performance = decomposed ? Math.min(1, oee / 100 / (availability * qualityRate)) : 0;
 
   // Her zaman kaybı için: süre payı (doğrudan maliyet) ve geri kazanılınca ek çıktı oranı
-  const timeLoss = {
+  const timeLoss0 = {
     durus: { share: setupShare, outputFrac: setupShare > 0 ? setupShare / availability : 0, hasData: annualHours > 0 || setupTimePct > 0 },
     ariza: { share: breakdownShare, outputFrac: breakdownShare > 0 ? breakdownShare / availability : 0, hasData: breakdownShare > 0 },
     kapasite: decomposed
       ? { share: Math.max(0, A.performanceTarget - performance) * availability, outputFrac: performance > 0 && performance < A.performanceTarget ? (A.performanceTarget - performance) / performance : 0, hasData: performance < A.performanceTarget }
-      : { share: Math.max(0, oeeGapShare - setupShare), outputFrac: oee > 0 ? Math.max(0, (A.oeeTarget - oee) / oee - setupShare / (oee / 100)) : 0, hasData: oeeGapShare > 0 },
+      : { share: Math.max(0, oeeGapShare - setupShare), outputFrac: oeeGapShare > 0 ? Math.max(0, (oeeTarget - oee) / oee - setupShare / (oee / 100)) : 0, hasData: oeeGapShare > 0 },
+  };
+  // Hedef OEE girildiyse zaman kayıplarından kazanılacak toplam ek çıktı, OEE'nin hedefe çıkmasıyla sınırlanır
+  // (setup + arıza + performans birlikte OEE açığından fazlasını geri kazandıramaz)
+  const oeeOutputCap = oee > 0 && oeeTarget > 0 ? Math.max(0, (oeeTarget - oee) / oee) : Infinity;
+  const rawOutput = timeLoss0.durus.outputFrac + timeLoss0.ariza.outputFrac + timeLoss0.kapasite.outputFrac;
+  const oeeCapScale = rawOutput > oeeOutputCap ? oeeOutputCap / rawOutput : 1;
+  const timeLoss = {
+    durus: { ...timeLoss0.durus, outputFrac: timeLoss0.durus.outputFrac * oeeCapScale },
+    ariza: { ...timeLoss0.ariza, outputFrac: timeLoss0.ariza.outputFrac * oeeCapScale },
+    kapasite: { ...timeLoss0.kapasite, outputFrac: timeLoss0.kapasite.outputFrac * oeeCapScale, hasData: timeLoss0.kapasite.hasData && (!decomposed || oeeTarget > 0) },
   };
   const contributionPct = C > 0 ? Math.max(0, 1 - (malzeme + enerji) / C) : 0;
   const planPct = pos(input.planRealizationPct ?? 0);
@@ -374,14 +387,14 @@ export function computeQla(input: QlaInput): QlaResult {
       });
     }
     add(key, direct + inPool, t.hasData && (enerji + bakim > 0 || inPool > 0),
-      `${basis} × (Enerji + Bakım)` + (inPool > 0 ? ` + ilave kapasite %${Math.round(extraUnitsFrac * 1000) / 10} × katkı payı %${Math.round(contributionPct * 100)}${capScale < 1 ? ` (plan açığıyla sınırlı, %${Math.round(capScale * 100)})` : ''}` : ''),
+      `${basis} × (Enerji + Bakım)` + (inPool > 0 ? ` + ilave kapasite %${Math.round(extraUnitsFrac * 1000) / 10}${oeeCapScale < 1 ? ` (hedef OEE %${oeeTarget} ile sınırlı)` : ''} × katkı payı %${Math.round(contributionPct * 100)}${capScale < 1 ? ` (plan açığıyla sınırlı, %${Math.round(capScale * 100)})` : ''}` : ''),
       missing);
   };
   addTimeLoss('durus', setupTimePct > 0 && annualHours === 0 ? `Setup süre payı %${setupTimePct}` : `Setup süre payı %${Math.round(setupShare * 1000) / 10} (saat / makine saati)`, 'Setup sıklığı/süresi veya setup süre oranı');
   addTimeLoss('ariza', `Arıza süre payı %${input.breakdownPct}`, 'Arıza süre oranı');
   addTimeLoss('kapasite', decomposed
     ? `Performans %${Math.round(performance * 1000) / 10} (OEE %${oee} / (K %${Math.round(availability * 100)} × Kalite %${Math.round(qualityRate * 100)})) → hedef %${A.performanceTarget * 100}`
-    : `(Hedef OEE %${A.oeeTarget} − OEE %${oee}) / %${A.oeeTarget} − setup payı`, 'OEE');
+    : `(Hedef OEE %${oeeTarget} − OEE %${oee}) / %${oeeTarget} − setup payı`, 'OEE ve firma hedef OEE');
 
   // İşçilik ↔ kapasite örtüşmesi: aynı kayıp süre ya ek üretime (katkı payı, işçilik dahil) ya da işçilik tasarrufuna
   // dönüşür, ikisine birden değil. Havuza giren ek çıktı f ise, aynı kadroyla f oranında fazla üretim

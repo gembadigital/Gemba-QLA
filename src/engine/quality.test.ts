@@ -53,3 +53,10 @@ test('kalite dışındaki kalemler fire girişiyle değişmez', () => {
   const a = computeQla(x), b = computeQla({ ...x, processFirePct: 4, techFirePct: 2 });
   for (const k of ['mesai', 'iscilik', 'durus', 'ariza', 'kapasite', 'stok'] as const) assert.equal(a.lossByKey[k], b.lossByKey[k]);
 });
+
+test('kalite reti toplam fireye girer ve malzeme kaybı sayılır', () => {
+  const q = computeQuality({ scrapPct: 0.07, reworkPct: 1, processFirePct: 10.03, techFirePct: 1.25, retPct: 0.32 }, bases, opts);
+  assert.equal(q.fireTotalPct, 11.6);
+  assert.equal(q.copqPct, 12.67);
+  assert.equal(q.lines.find(l => l.kind === 'ret')!.amount, Math.round(0.0032 * 250_000_000));
+});

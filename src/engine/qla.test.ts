@@ -6,7 +6,7 @@ const base: QlaInput = {
   turnover: 500_000_000,
   costPct: { malzeme: 50, iscilik: 18, enerji: 10, bakim: 7, genel: 15 },
   scrapPct: 3, reworkPct: 2, overtimePct: 8,
-  plannedEffPct: 85, actualEffPct: 70, oeePct: 0,
+  plannedEffPct: 85, actualEffPct: 70, oeePct: 0, oeeTargetPct: 85,
   setupPerWeek: 4, setupMinutes: 60, setupMachines: 20, setupOperators: 3,
   laborCostMonthly: 48_000, operators: 120,
   recommendedDays: 104,
@@ -227,4 +227,20 @@ test('başarı oranı tüm kazançları ölçekler, geri ödemeyi uzatır', () =
   const oppSum = a.opportunities.reduce((s, o) => s + o.gainMax, 0);
   assert.ok(Math.abs(oppSum - a.selected.gainMax) <= 10);
   assert.equal(applySuccessRate(q, 1), q);
+});
+
+test('hedef OEE firmaya özeldir: girilmezse OEE açığından kapasite kaybı hesaplanmaz', () => {
+  const q = computeQla({ ...base, oeePct: 60, oeeTargetPct: undefined });
+  assert.equal(q.losses.find(l => l.key === 'kapasite')!.hasData, false);
+  const withT = computeQla({ ...base, oeePct: 60, oeeTargetPct: 70 });
+  assert.equal(withT.losses.find(l => l.key === 'kapasite')!.hasData, true);
+});
+
+test('zaman kayıplarından ek çıktı hedef OEE açığını aşamaz', () => {
+  const x = { ...base, oeePct: 57, setupTimePct: 34, breakdownPct: 1, setupPerWeek: 0, planRealizationPct: 50 };
+  const capped = computeQla({ ...x, oeeTargetPct: 65 });
+  const sum = capped.capacityLines.reduce((s, c) => s + c.outputPct, 0);
+  assert.ok(sum <= (65 - 57) / 57 * 100 + 0.2, `toplam ek çıktı %${sum}`);
+  const loose = computeQla({ ...x, oeeTargetPct: 95 });
+  assert.ok(loose.capacityLines.reduce((s, c) => s + c.outputPct, 0) > sum);
 });

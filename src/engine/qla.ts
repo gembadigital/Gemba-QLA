@@ -2,8 +2,8 @@
 // Tek kaynak: kayıp havuzu, paket geri kazanımları, geri ödeme ve KPI hedefleri.
 // Tüm tutarlar seçili para biriminde, yıllıktır. React'tan bağımsızdır, test edilebilir.
 
-import { computeQuality, type QualityItems, type QualityResult, type LegacyMode } from './quality';
-export type { QualityItems, QualityResult } from './quality';
+import { computeQuality, type QualityResult } from './quality';
+export type { QualityResult } from './quality';
 
 export type LossKey = 'hurda' | 'kalite' | 'mesai' | 'iscilik' | 'durus' | 'ariza' | 'kapasite' | 'stok';
 export type PackageId = 'kocluk' | 'standart' | 'hizli' | 'donusum' | 'opmuk';
@@ -130,16 +130,14 @@ export interface QlaInput {
   /** Ciroya oran olarak maliyet yapısı (%) — boş alanlar sektör varsayılanından gelir */
   costPct: CostStructurePct;
   costFromSector?: boolean;
-  /** Eski kayıt alanı: hurda %. Yeni başlıklara taşınmaz; doğrulanana kadar eski formülle hesapta kalır */
+  /** Hurda oranı (%) */
   scrapPct: number;
-  /** Eski kayıt alanı: rework % */
+  /** Rework / yeniden işleme oranı (%) */
   reworkPct: number;
-  /** Eski kayıt alanı: kalitesizlik oranı (yalnızca gösterim) */
-  legacyCopqPct?: number;
-  /** Eski verinin durumu (varsayılan: doğrulanmadı) */
-  legacyQualityMode?: LegacyMode;
-  /** Kalite kayıpları (proses/teknolojik fire, hurda, ret, rework) */
-  quality?: QualityItems;
+  /** Proses firesi (%) — toplam fire alt başlığı */
+  processFirePct?: number;
+  /** Teknolojik fire (%) — toplam fire alt başlığı */
+  techFirePct?: number;
   /** Üretim birimi (Adet/Kg…) — OEE kalite bileşeni yalnızca bu birimdeki oranlardan */
   productionUnit?: string;
   overtimePct: number;
@@ -230,8 +228,6 @@ export interface QlaResult {
   losses: LossLine[];
   lossByKey: Record<LossKey, number>;
   totalLoss: number;
-  /** Paket kazançlarının hesaplandığı havuz = toplam kayıp − teknolojik firenin azaltılamayan payı */
-  improvablePool: number;
   totalLossMin: number;
   totalLossMax: number;
   lossPctOfTurnover: number;
@@ -302,21 +298,17 @@ export function computeQla(input: QlaInput): QlaResult {
   const add = (key: LossKey, amount: number, hasData: boolean, formula: string, missing?: string) =>
     lines.push({ key, label: LOSS_LABELS[key], amount: hasData ? r(pos(amount)) : 0, hasData, formula, missing });
 
-  // 2–3) Kalite kayıpları: proses/teknolojik fire, hurda, ayrı ret → "Hurda & Fire"; rework → "Yeniden İşleme"
-  const quality = computeQuality(input.quality ?? {}, { turnover: C, malzeme, iscilik, enerji }, {
-    scrapConversionShare: A.scrapConversionShare, reworkEffort: A.reworkEffort, productionUnit: input.productionUnit,
-    legacy: { scrapPct: pos(input.scrapPct), reworkPct: pos(input.reworkPct), copqPct: pos(input.legacyCopqPct ?? 0), mode: input.legacyQualityMode },
-  });
-  const qFormula = (key: 'hurda' | 'kalite') => {
-    const parts = quality.lines.filter(l => l.lossKey === key && l.status === 'hesaplandi').map(l => ({ label: l.label, formula: l.formula }));
-    const lg = quality.legacy;
-    if (lg?.scrapCounted && key === 'hurda') parts.push({ label: 'Eski hurda verisi (doğrulanmamış)', formula: `Hurda %${lg.scrapPct} × (Malzeme + %${A.scrapConversionShare * 100} × (İşçilik + Enerji))` });
-    if (lg?.reworkCounted && key === 'kalite') parts.push({ label: 'Eski rework verisi (doğrulanmamış)', formula: `Rework %${lg.reworkPct} × %${A.reworkEffort * 100} × (İşçilik + Enerji)` });
-    return parts.length === 1 && !parts[0].label.startsWith('Eski') ? parts[0].formula : parts.map(p => `${p.label}: ${p.formula}`).join(' + ');
+  // 2–3) Kalite kayıpları: hurda + proses/teknolojik fire → "Hurda & Fire"; rework → "Yeniden İşleme"
+  const quality = computeQuality(
+    { scrapPct: input.scrapPct, reworkPct: input.reworkPct, processFirePct: input.processFirePct, techFirePct: input.techFirePct },
+    { malzeme, iscilik, enerji },
+    { scrapConversionShare: A.scrapConversionShare, reworkEffort: A.reworkEffort });
+  const qFormula = (kinds: string[]) => {
+    const parts = quality.lines.filter(l => kinds.includes(l.kind) && l.hasData);
+    return parts.map(l => l.formula).join(' + ');
   };
-  add('hurda', quality.materialLoss, quality.materialHasData, qFormula('hurda'), 'Hurda / fire verisi');
-  add('kalite', quality.reworkLoss, quality.reworkHasData, qFormula('kalite'), 'Rework verisi');
-  warnings.push(...quality.warnings);
+  add('hurda', quality.materialLoss, quality.materialHasData, qFormula(['hurda', 'proses', 'teknolojik']), 'Hurda / fire oranı');
+  add('kalite', quality.reworkLoss, quality.reworkHasData, qFormula(['rework']), 'Rework oranı');
 
   // 4) Fazla mesai: sadece prim kısmı kayıptır
   const ot = pos(input.overtimePct) / 100;
@@ -451,8 +443,6 @@ export function computeQla(input: QlaInput): QlaResult {
   lines.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
   const lossByKey = Object.fromEntries(lines.map(l => [l.key, l.amount])) as Record<LossKey, number>;
   const totalLoss = lines.reduce((s, l) => s + l.amount, 0);
-  // İyileştirme havuzu: teknolojik firenin azaltılamayan payı hariç (kayıp olarak gösterilir, kazanılamaz)
-  const improvablePool = Math.max(0, totalLoss - quality.nonImprovable);
   if (C > 0 && totalLoss > A.maxLossShareOfTurnover * C) {
     warnings.unshift(`UYARI: Toplam kayıp cironun %${Math.round(totalLoss / C * 100)}'i — veri giriş hatası olmalı (birim, nokta/virgül veya yanlış alan). Girdileri kontrol edin.`);
   }
@@ -472,8 +462,8 @@ export function computeQla(input: QlaInput): QlaResult {
   const sustainYears = Math.max(1, Math.round(input.sustainYears ?? A.defaultSustainYears));
   const packages: PackageResult[] = PACKAGES.map(def => {
     const budget = r(pos(input.budgetOf(def.days)));
-    const gainMin = r(improvablePool * def.recovery[0]);
-    const gainMax = r(improvablePool * def.recovery[1]);
+    const gainMin = r(totalLoss * def.recovery[0]);
+    const gainMax = r(totalLoss * def.recovery[1]);
     const gainMid = r(gainMin + (gainMax - gainMin) * bandPosition);
     const year1Gain = r(gainMid * A.year1RampFactor);
     const cumulativeGain = r(year1Gain + gainMid * (sustainYears - 1));
@@ -506,8 +496,7 @@ export function computeQla(input: QlaInput): QlaResult {
   }
 
   // 10) Seçili paketin kazancı kategorilere dağıtılır (toplam = paket aralığı, çifte sayım yok)
-  const improvableOf = (l: LossLine) => l.key === 'hurda' ? Math.max(0, l.amount - quality.nonImprovable) : l.amount;
-  const weighted = lines.map(l => ({ l, w: improvableOf(l) * RESPONSE[l.key] }));
+  const weighted = lines.map(l => ({ l, w: l.amount * RESPONSE[l.key] }));
   const wSum = weighted.reduce((s, x) => s + x.w, 0) || 1;
   const opportunities: OpportunityLine[] = weighted.map(({ l, w }) => {
     const gainMin = r(selected.gainMin * w / wSum);
@@ -542,7 +531,6 @@ export function computeQla(input: QlaInput): QlaResult {
     losses: lines,
     lossByKey,
     totalLoss,
-    improvablePool,
     totalLossMin: r(totalLoss * (1 - A.lossBand)),
     totalLossMax: r(totalLoss * (1 + A.lossBand)),
     bandPosition: Math.round(bandPosition * 100) / 100,

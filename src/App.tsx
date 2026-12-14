@@ -55,8 +55,6 @@ import { ExportService } from './services/pdf';
 import LoginPage from './components/LoginPage';
 import { CRITERIA } from './data/criteria';
 import { computeQla, applySuccessRate, LossKey, QlaInput, normalizeTr } from './engine/qla';
-import { emptyQualityItem, type QualityItems, type LegacyMode } from './engine/quality';
-import QualityLossPanel from './components/QualityLossPanel';
 
 const appLogo = "/gemba_digital_logo.png";
 
@@ -328,12 +326,13 @@ export default function App() {
       setTurnoverLira(details.operation.turnoverLira ?? '');
       setPlannedEfficiency(details.operation.plannedEfficiency ?? '');
       setActualEfficiency(details.operation.actualEfficiency ?? '');
-      // Eski kalite alanları olduğu gibi yüklenir ve olduğu gibi geri yazılır (yeni başlıklara otomatik taşınmaz)
-      setCopqRate(details.operation.copqRate ?? '');
       setScrapRate(details.operation.scrapRate ?? '');
       setReworkRate(details.operation.reworkRate ?? '');
-      setLegacyQualityMode(details.operation.legacyQualityMode || 'dogrulanmadi');
-      setQualityItems(details.operation.qualityItems ?? {});
+      // Toplam fire alt başlıkları. Kısa süre yayında kalan ayrıntılı kalite yapısında oran girildiyse ondan alınır (veri kaybı olmasın).
+      const qi = (details.operation as any).qualityItems;
+      const fromQi = (k: string) => (qi?.[k]?.method === 'oran' && qi?.[k]?.ratePct ? String(qi[k].ratePct) : '');
+      setProsesFireRate(details.operation.prosesFireRate ?? fromQi('proses'));
+      setTeknolojikFireRate(details.operation.teknolojikFireRate ?? fromQi('teknolojik'));
       setOvertimeRate(details.operation.overtimeRate ?? '');
       setLeadTime(details.operation.leadTime ?? '');
       setStockUnits(details.operation.stockUnits || '');
@@ -435,13 +434,11 @@ export default function App() {
   const [turnoverLira, setTurnoverLira] = useState(() => localStorage.getItem('gp_turnoverLira') ?? '');
   const [plannedEfficiency, setPlannedEfficiency] = useState(() => localStorage.getItem('gp_plannedEfficiency') ?? '');
   const [actualEfficiency, setActualEfficiency] = useState(() => localStorage.getItem('gp_actualEfficiency') ?? '');
-  // Eski kalite alanları (yalnız okunur; anlamı belirsiz olduğundan "doğrulama gerekiyor")
-  const [copqRate, setCopqRate] = useState('');
+  // Kalite: Kalitesizlik oranı = Hurda + Rework + Toplam fire (Proses firesi + Teknolojik fire)
   const [scrapRate, setScrapRate] = useState('');
   const [reworkRate, setReworkRate] = useState('');
-  const [legacyQualityMode, setLegacyQualityMode] = useState<LegacyMode>('dogrulanmadi');
-  // Kalite kayıpları (proses firesi, teknolojik fire, hurda, kalite ret, rework)
-  const [qualityItems, setQualityItems] = useState<QualityItems>({});
+  const [prosesFireRate, setProsesFireRate] = useState('');
+  const [teknolojikFireRate, setTeknolojikFireRate] = useState('');
   const [overtimeRate, setOvertimeRate] = useState(() => localStorage.getItem('gp_overtimeRate') ?? '');
   const [leadTime, setLeadTime] = useState(() => localStorage.getItem('gp_leadTime') ?? '');
   const [oee, setOee] = useState(() => localStorage.getItem('gp_oee') ?? '');
@@ -995,9 +992,8 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
     costFromSector,
     scrapPct: scrapRateNum,
     reworkPct: reworkRateNum,
-    legacyCopqPct: Number(String(copqRate).replace(',', '.')) || 0,
-    legacyQualityMode,
-    quality: qualityItems,
+    processFirePct: Number(String(prosesFireRate).replace(',', '.')) || 0,
+    techFirePct: Number(String(teknolojikFireRate).replace(',', '.')) || 0,
     productionUnit,
     overtimePct: overtimeRateNum,
     plannedEffPct: plannedEffNum,
@@ -1024,8 +1020,10 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
     selectedPackageId,
   };
   const qla = computeQla(qlaInput);
-  // Brüt kalite kaybı / ciro (%) — fiziksel oranlarla karıştırılmaz (eski "hurda + rework" oranı değil)
-  const copqRateNum = qla.quality.pctOfTurnover;
+  // Kalitesizlik oranı (%) = hurda + rework + toplam fire
+  const copqRateNum = qla.quality.copqPct;
+  const copqRate = copqRateNum > 0 ? String(copqRateNum) : '';
+  const fireTotalPct = qla.quality.fireTotalPct;
 
   // Maliyet tabanları (görüntüleme)
   const operatingProfitVal = currentCostTurnoverBase * ((Number(costPropProfit) || 0) / 100);
@@ -1321,10 +1319,10 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
     setTurnoverLira('180000050');
     setPlannedEfficiency('85');
     setActualEfficiency('58');
-    setQualityItems({
-      hurda: { ...emptyQualityItem('hurda'), method: 'oran', ratePct: '1,8', targetLowPct: '20', targetHighPct: '40', source: 'Örnek veri', year: '2026' },
-      rework: { ...emptyQualityItem('rework'), method: 'oran', ratePct: '2,4', targetLowPct: '20', targetHighPct: '40', source: 'Örnek veri', year: '2026' },
-    });
+    setScrapRate('1.8');
+    setReworkRate('2.4');
+    setProsesFireRate('');
+    setTeknolojikFireRate('');
     setLeadTime('14');
     setOee('58');
     setCoveredArea('5000');
@@ -1353,13 +1351,13 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
       setNotlar('');
       
       // Sıfırla: demo rakam yerine boş alanlar (boş alan = "veri yok", hesaba katılmaz)
-      [setAnnualVolume, setTurnoverLira, setPlannedEfficiency, setActualEfficiency, setCopqRate, setLeadTime, setOee,
+      [setAnnualVolume, setTurnoverLira, setPlannedEfficiency, setActualEfficiency, setLeadTime, setOee,
        setCoveredArea, setOperatorsCount, setSetupFrequency, setSetupDuration, setAffectedOpsSetup, setGrossLaborCost,
        setScrapRate, setReworkRate, setOvertimeRate, setStockValue, setSetupTimePct, setBreakdownPct, setPlanRealizationPct,
        setSetupMachineCount].forEach(set => set(''));
 
-      setQualityItems({});
-      setLegacyQualityMode('dogrulanmadi');
+      setProsesFireRate('');
+      setTeknolojikFireRate('');
       setScores(normalizeScores({}));
     }
   };
@@ -1391,8 +1389,8 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
         copqRate,
         scrapRate,
         reworkRate,
-        qualityItems,
-        legacyQualityMode,
+        prosesFireRate,
+        teknolojikFireRate,
         overtimeRate,
         leadTime,
         stockUnits,
@@ -1507,7 +1505,7 @@ Eğer belirtilen sektöre özel yeterli ve doğrulanabilir bilgiye sahip değils
     return () => clearTimeout(t);
   }, [
     currentCompanyId, firmaAdi, sektor, adres, urunGrubu, calisanSayisi, vardiya, gorusulen, tarih, talepEdilenHizmet, notlar,
-    activeTab, currency, setupMachineCount, annualVolume, productionUnit, turnoverLira, plannedEfficiency, actualEfficiency, copqRate, scrapRate, reworkRate, qualityItems, legacyQualityMode, overtimeRate, leadTime, stockUnits, stockValue, setupTimePct, breakdownPct, planRealizationPct, sustainYears, oee,
+    activeTab, currency, setupMachineCount, annualVolume, productionUnit, turnoverLira, plannedEfficiency, actualEfficiency, copqRate, scrapRate, reworkRate, prosesFireRate, teknolojikFireRate, overtimeRate, leadTime, stockUnits, stockValue, setupTimePct, breakdownPct, planRealizationPct, sustainYears, oee,
     coveredArea, operatorsCount, setupFrequency, setupDuration, affectedOpsSetup, grossLaborCost,
     wizardGrossSalary, wizardSgkRate, wizardYemek, wizardServis, wizardSeveranceRate, wizardLeaveRate, wizardSideBenefits,
     costPropMaterial, costPropLabor, costPropEnergy, costPropMaintenance, costPropOverhead, costPropProfit,
@@ -3131,47 +3129,49 @@ AÇIKLAMALAR & SÖZLEŞME NOTLARI:
 
                   <div className="flex flex-col gap-1.5 sm:col-span-2 bg-[#F8FAFC] border border-[#E2E8F0] p-4 rounded-2xl">
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-5">
-                      <div className="flex flex-col gap-1.5 sm:col-span-2">
-                        <label className="text-[10px] font-black text-slate-500 tracking-wider uppercase">Brüt Kalite Kaybı / Ciro (%)</label>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[10px] font-black text-slate-500 tracking-wider uppercase">Kalitesizlik Oranı (COPQ) (%)</label>
                         <div className="relative">
-                          <input 
-                            type="text" 
-                            disabled
-                            value={qla.quality.total > 0 ? `%${String(copqRateNum).replace('.', ',')}` : 'Veri yok'}
-                            className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 font-bold text-slate-600 cursor-not-allowed"
-                            title="Toplam yıllık brüt kalite kaybı / aynı dönemin net cirosu × 100. Hurda satış geliri düşülmez."
-                          />
-                          <span className="absolute right-2 top-2 text-[8px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">
-                            Otomatik
-                          </span>
+                          <input type="text" disabled value={copqRateNum > 0 ? String(copqRateNum) : ''} className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 font-bold text-slate-600 cursor-not-allowed" title="Hurda + Rework + Toplam fire" />
+                          <span className="absolute right-2 top-2 text-[8px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">Otomatik</span>
                         </div>
-                        <p className="text-[9.5px] text-slate-400 font-semibold italic">* Aşağıdaki kalite başlıklarının mükerrerler ayıklanmış yıllık brüt maliyeti / ciro. Fiziksel oranlar başlık başına ayrı.</p>
+                        <p className="text-[9.5px] text-slate-400 font-semibold italic">* Hurda + Rework + Toplam fire</p>
                       </div>
-
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[10px] font-black text-slate-600 tracking-wider uppercase">Toplam Hurda Oranı (%)</label>
+                        <input type="number" step="0.1" min="0" max="100" value={scrapRate} onChange={e => setScrapRate(e.target.value)} className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650" />
+                        <p className="text-[9.5px] text-slate-400 font-semibold italic">Malzeme ve çöpe giden işlenmiş parça</p>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[10px] font-black text-slate-600 tracking-wider uppercase">Tamir / Rework Oranı (%)</label>
+                        <input type="number" step="0.1" min="0" max="100" value={reworkRate} onChange={e => setReworkRate(e.target.value)} className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650" />
+                        <p className="text-[9.5px] text-slate-400 font-semibold italic">Yeniden işleme ve düzeltme payı</p>
+                      </div>
                       <div className="flex flex-col gap-1.5">
                         <label className="text-[10px] font-black text-slate-600 tracking-wider uppercase">Fazla Mesai Oranı (%)</label>
-                        <input 
-                          type="number" 
-                          step="0.1"
-                          value={overtimeRate}
-                          onChange={e => setOvertimeRate(e.target.value)}
-                          className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650"
-                        />
+                        <input type="number" step="0.1" min="0" max="100" value={overtimeRate} onChange={e => setOvertimeRate(e.target.value)} className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650" />
                         <p className="text-[9.5px] text-slate-400 font-semibold italic">İşçilikteki fazla mesai yükü</p>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[10px] font-black text-slate-500 tracking-wider uppercase">Toplam Fire Oranı (%)</label>
+                        <div className="relative">
+                          <input type="text" disabled value={fireTotalPct > 0 ? String(fireTotalPct) : ''} className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 font-bold text-slate-600 cursor-not-allowed" title="Proses firesi + Teknolojik fire" />
+                          <span className="absolute right-2 top-2 text-[8px] bg-slate-200 text-slate-700 font-bold px-1.5 py-0.5 rounded">Otomatik</span>
+                        </div>
+                        <p className="text-[9.5px] text-slate-400 font-semibold italic">* Proses + Teknolojik fire</p>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[10px] font-black text-slate-600 tracking-wider uppercase">Proses Firesi (%)</label>
+                        <input type="number" step="0.1" min="0" max="100" value={prosesFireRate} onChange={e => setProsesFireRate(e.target.value)} className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650" />
+                        <p className="text-[9.5px] text-slate-400 font-semibold italic">Üretim sürecinde oluşan malzeme firesi</p>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[10px] font-black text-slate-600 tracking-wider uppercase">Teknolojik Fire (%)</label>
+                        <input type="number" step="0.1" min="0" max="100" value={teknolojikFireRate} onChange={e => setTeknolojikFireRate(e.target.value)} className="border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-white text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-red-500/10 focus:border-red-650" />
+                        <p className="text-[9.5px] text-slate-400 font-semibold italic">Yöntemden gelen fire (kesim payı, çapak, ilk ayar)</p>
                       </div>
                     </div>
                   </div>
-
-                  <QualityLossPanel
-                    items={qualityItems}
-                    onChange={setQualityItems}
-                    result={qla.quality}
-                    currencySymbol={currencySymbol}
-                    productionUnit={productionUnit}
-                    familyScope={useProductFamilyCost && urunGrubuOranNum > 0}
-                    legacyRaw={{ scrapRate, reworkRate, copqRate }}
-                    onLegacyMode={setLegacyQualityMode}
-                  />
 
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[10px] font-bold text-slate-400 tracking-wider uppercase">Toplam Ekipman Etkinliği (OEE) (%)</label>
@@ -3745,7 +3745,7 @@ AÇIKLAMALAR & SÖZLEŞME NOTLARI:
                   </div>
                   <div className="bg-rose-500/5 border border-rose-200/50 rounded-2xl p-4 space-y-2 text-xs text-rose-950 font-semibold leading-relaxed">
                     <p>
-                      Mevcut gemba gözlem parametreleriniz, ciro büyüklüğünüz ve operasyonel verileriniz (OEE: {oeeNum ? `%${oeeNum}` : 'ölçülmüyor'}, brüt kalite kaybı: {copqRateNum ? `cironun %${String(copqRateNum).replace('.', ',')}'i` : 'veri yok'}) doğrultusunda saptanan yıllık gizli ve açık toplam israf havuzu:
+                      Mevcut gemba gözlem parametreleriniz, ciro büyüklüğünüz ve operasyonel verileriniz (OEE: {oeeNum ? `%${oeeNum}` : 'ölçülmüyor'}, kalitesizlik oranı: {copqRateNum ? `%${String(copqRateNum).replace('.', ',')}` : 'veri yok'}) doğrultusunda saptanan yıllık gizli ve açık toplam israf havuzu:
                     </p>
                     <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-rose-150 shadow-sm">
                       <span className="font-extrabold text-rose-900 uppercase tracking-wider">TOPLAM YILLIK KAYIP HAVUZU:</span>
@@ -3775,7 +3775,7 @@ AÇIKLAMALAR & SÖZLEŞME NOTLARI:
                     <div className="mt-2.5 pt-3 border-t border-rose-200/50 text-[10.5px] text-slate-600 space-y-1 bg-white/40 p-2.5 rounded-xl border border-rose-100">
                       <p className="font-extrabold uppercase tracking-widest text-rose-950 text-[9px] mb-1">DEĞERLENDİRME VERİ TABANI VE HEDEF PARAMETRELERİ:</p>
                       <p>
-                        • <strong>Mevcut Durum Girdileri:</strong> Saha görüşmesinde alınan veriler: OEE <strong>{oeeNum ? `%${oeeNum}` : 'ölçülmüyor'}</strong>, kalite kayıpları <strong>{qla.quality.lines.filter(l => l.status === 'hesaplandi').map(l => `${l.label} ${l.method === 'oran' && l.ratePct !== null ? `%${String(l.ratePct).replace('.', ',')} ${l.unit}` : `${currencySymbol}${l.amount.toLocaleString('tr-TR')}`}`).join(', ') || 'veri yok'}</strong>.
+                        • <strong>Mevcut Durum Girdileri:</strong> Saha görüşmesinde alınan veriler: OEE <strong>{oeeNum ? `%${oeeNum}` : 'ölçülmüyor'}</strong>, hurda <strong>{scrapRateNum ? `%${scrapRateNum}` : 'veri yok'}</strong>, rework/tamir <strong>{reworkRateNum ? `%${reworkRateNum}` : 'veri yok'}</strong>, toplam fire <strong>{fireTotalPct ? `%${String(fireTotalPct).replace('.', ',')}` : 'veri yok'}</strong>.
                       </p>
                       <p>
                         • <strong>Modelleme Hedef Değerleri:</strong> Olgunluk skoruna göre önerilen <strong>{qla.recommended.def.name} ({qla.recommended.def.days} adam-gün)</strong> ile kayıp havuzunun <strong>%{Math.round(qla.recommended.def.recovery[0] * 100)}-{Math.round(qla.recommended.def.recovery[1] * 100)}</strong>'i geri kazanılır. Hedefler: {oeeNum > 0 ? <>OEE %{oeeNum} → <strong>%{Math.min(90, oeeNum + qla.recommended.def.kpi.oeePoints)}</strong>, </> : null}kalitesizlik oranında <strong>-%{qla.recommended.def.kpi.copq}</strong>, setup süresinde <strong>-%{qla.recommended.def.kpi.setup}</strong>.

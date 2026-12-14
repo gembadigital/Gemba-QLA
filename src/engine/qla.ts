@@ -2,6 +2,9 @@
 // Tek kaynak: kayıp havuzu, paket geri kazanımları, geri ödeme ve KPI hedefleri.
 // Tüm tutarlar seçili para biriminde, yıllıktır. React'tan bağımsızdır, test edilebilir.
 
+import { computeQuality, legacyQualityItems, type QualityItems, type QualityResult } from './quality';
+export type { QualityItems, QualityResult } from './quality';
+
 export type LossKey = 'hurda' | 'kalite' | 'mesai' | 'iscilik' | 'durus' | 'ariza' | 'kapasite' | 'stok';
 export type PackageId = 'kocluk' | 'standart' | 'hizli' | 'donusum' | 'opmuk';
 
@@ -127,8 +130,14 @@ export interface QlaInput {
   /** Ciroya oran olarak maliyet yapısı (%) — boş alanlar sektör varsayılanından gelir */
   costPct: CostStructurePct;
   costFromSector?: boolean;
+  /** Eski giriş: hurda % (quality verilmezse kullanılır) */
   scrapPct: number;
+  /** Eski giriş: rework % (quality verilmezse kullanılır) */
   reworkPct: number;
+  /** Kalite kayıpları (proses/teknolojik fire, hurda, ret, rework) — verilirse scrapPct/reworkPct yerine kullanılır */
+  quality?: QualityItems;
+  /** Üretim birimi (Adet/Kg…) — OEE kalite bileşeni yalnızca bu birimdeki oranlardan */
+  productionUnit?: string;
   overtimePct: number;
   plannedEffPct: number;
   actualEffPct: number;
@@ -243,6 +252,8 @@ export interface QlaResult {
   /** Önerilen paketin geri ödemesi uzunsa, makul geri ödemeli en büyük küçük paket */
   affordableAlternative?: PackageResult;
   warnings: string[];
+  /** Kalite kayıpları kırılımı (Hurda & Fire + Rework kalemlerinin kaynağı) */
+  quality: QualityResult;
   /** applySuccessRate ile ölçeklendiyse uygulanan başarı oranı (0–1) */
   successRate?: number;
 }
@@ -285,15 +296,17 @@ export function computeQla(input: QlaInput): QlaResult {
   const add = (key: LossKey, amount: number, hasData: boolean, formula: string, missing?: string) =>
     lines.push({ key, label: LOSS_LABELS[key], amount: hasData ? r(pos(amount)) : 0, hasData, formula, missing });
 
-  // 2) Hurda: hammadde + işlenmişlik payı
-  const scrap = pos(input.scrapPct) / 100;
-  add('hurda', scrap * (malzeme + A.scrapConversionShare * (iscilik + enerji)), scrap > 0 && C > 0,
-    `Hurda %${input.scrapPct} × (Malzeme + %${A.scrapConversionShare * 100} × (İşçilik + Enerji))`, 'Hurda oranı');
-
-  // 3) Rework: yeniden işleme işçilik + enerji tüketir
-  const rework = pos(input.reworkPct) / 100;
-  add('kalite', rework * A.reworkEffort * (iscilik + enerji), rework > 0 && C > 0,
-    `Rework %${input.reworkPct} × %${A.reworkEffort * 100} × (İşçilik + Enerji)`, 'Rework oranı');
+  // 2–3) Kalite kayıpları: proses/teknolojik fire, hurda, ayrı ret → "Hurda & Fire"; rework → "Yeniden İşleme"
+  const qualityItems = input.quality ?? legacyQualityItems(String(input.scrapPct || ''), String(input.reworkPct || ''), input.productionUnit);
+  const quality = computeQuality(qualityItems, { turnover: C, malzeme, iscilik, enerji },
+    { scrapConversionShare: A.scrapConversionShare, reworkEffort: A.reworkEffort, productionUnit: input.productionUnit });
+  const qFormula = (key: 'hurda' | 'kalite') => {
+    const parts = quality.lines.filter(l => l.lossKey === key && l.status === 'hesaplandi');
+    return parts.length === 1 ? parts[0].formula : parts.map(l => `${l.label}: ${l.formula}`).join(' + ');
+  };
+  add('hurda', quality.materialLoss, quality.materialHasData, qFormula('hurda'), 'Hurda / fire verisi');
+  add('kalite', quality.reworkLoss, quality.reworkHasData, qFormula('kalite'), 'Rework verisi');
+  warnings.push(...quality.warnings);
 
   // 4) Fazla mesai: sadece prim kısmı kayıptır
   const ot = pos(input.overtimePct) / 100;
@@ -327,7 +340,7 @@ export function computeQla(input: QlaInput): QlaResult {
   // Kullanılabilirlik bileşenleri bilinirse OEE ayrıştırılır (OEE = K × P × Kalite); kalite kaybı hurda/rework'te sayılır
   const decomposed = oee > 0 && (setupTimePct > 0 || breakdownShare > 0);
   const availability = Math.max(0.05, 1 - setupShare - breakdownShare);
-  const qualityRate = Math.max(0.05, 1 - (scrap + rework));
+  const qualityRate = Math.max(0.05, 1 - quality.oeeQualityLossFrac);
   const performance = decomposed ? Math.min(1, oee / 100 / (availability * qualityRate)) : 0;
 
   // Her zaman kaybı için: süre payı (doğrudan maliyet) ve geri kazanılınca ek çıktı oranı
@@ -539,6 +552,7 @@ export function computeQla(input: QlaInput): QlaResult {
     capacityLines,
     laborDuringStops: r(laborDuringStops),
     sustainYears,
+    quality,
     warnings,
   };
 }

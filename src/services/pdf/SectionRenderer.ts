@@ -40,6 +40,44 @@ const PRIORITY_COLOR: Record<string, string> = { Kritik: COLOR.bad, 'Yüksek': C
 /** Sayfa numaraları (içindekiler için) */
 export type TocMap = Record<string, number>;
 
+/** Kalite göstergeleri: COPQ (maliyet / ciro) + 5 kalite başlığı ayrı. Fiziksel oranlar birimiyle, toplanmadan. */
+function qualityKpis(d: ReportData, lower: (v: number, ref: number) => boolean | null) {
+  const op = d.operation;
+  const q = d.metrics?.qla?.quality;
+  const unit = unitOf(d.metrics?.currency || 'TRY');
+  if (!q) {
+    return [
+      { name: 'Kalitesizlik oranı (COPQ)', ref: '%2,5', act: has(op.copqRate) ? `%${tr(op.copqRate)}` : 'Veri yok', worse: lower(num(op.copqRate), 2.5), note: 'Hurda + tamir' },
+      { name: 'Hurda oranı', ref: '%0,5', act: has(op.scrapRate) ? `%${tr(op.scrapRate)}` : 'Veri yok', worse: lower(num(op.scrapRate), 0.5), note: '' },
+      { name: 'Tamir / rework oranı', ref: '%1,0', act: has(op.reworkRate) ? `%${tr(op.reworkRate)}` : 'Veri yok', worse: lower(num(op.reworkRate), 1), note: '' },
+    ];
+  }
+  const REF: Partial<Record<string, number>> = { hurda: 0.5, rework: 1 };
+  const rows = [{
+    name: 'Kalitesizlik maliyeti / ciro (COPQ)', ref: '%2,5',
+    act: q.total > 0 ? `%${fmtNum(q.copqPctOfTurnover)}` : 'Veri yok',
+    worse: q.total > 0 ? q.copqPctOfTurnover > 2.5 : null,
+    note: q.total > 0 ? `Yıllık ${moneyShort(q.total, unit)} · 5 kalite başlığının toplamı` : '',
+  }];
+  for (const l of q.lines) {
+    const ref = REF[l.kind];
+    const isRate = l.method === 'oran' && l.ratePct > 0;
+    const act = l.status === 'veri-yok' ? 'Veri yok'
+      : l.status === 'dahil' ? (isRate ? `%${fmtNum(l.ratePct)} ${l.unit}` : 'Bilgi')
+      : l.status === 'eksik' ? 'Eksik veri'
+      : isRate ? `%${fmtNum(l.ratePct)} ${l.unit}` : 'Yıllık tutar';
+    const meta = [l.source, l.year].filter(Boolean).join(', ');
+    const note = l.status === 'dahil' ? (l.retClass === 'rework' ? 'Rework içinde sayıldı' : 'Hurda içinde sayıldı')
+      : l.status === 'hesaplandi' ? `Yıllık ${moneyShort(l.amount, unit)}${meta ? ` · ${meta}` : ''}`
+      : '';
+    rows.push({
+      name: `  ${l.label}`, ref: ref !== undefined && isRate && l.status !== 'dahil' ? `%${fmtNum(ref)}` : '-',
+      act, worse: ref !== undefined && isRate && l.status === 'hesaplandi' ? l.ratePct > ref : null, note,
+    });
+  }
+  return rows;
+}
+
 export class SectionRenderer {
   // ---------- 1. KAPAK ----------
   static cover(c: Ctx, d: ReportData, reportNo: string) {
@@ -413,9 +451,7 @@ export class SectionRenderer {
     const kpis: K[] = [
       { name: 'Toplam ekipman etkinliği (OEE)', ref: '%85 (dünya standardı)', act: has(op.oee) ? `%${tr(op.oee)}` : 'Ölçülmüyor', worse: higher(num(op.oee), 85), note: 'Kullanılabilirlik × performans × kalite' },
       { name: 'Hat / proses verimliliği', ref: has(op.plannedEfficiency) ? `%${op.plannedEfficiency} (plan)` : '-', act: has(op.actualEfficiency) ? `%${tr(op.actualEfficiency)}` : 'Veri yok', worse: has(op.plannedEfficiency) ? higher(num(op.actualEfficiency), num(op.plannedEfficiency)) : null, note: 'Planlanana göre gerçekleşen' },
-      { name: 'Kalitesizlik oranı (COPQ)', ref: '%2,5', act: has(op.copqRate) ? `%${tr(op.copqRate)}` : 'Veri yok', worse: lower(num(op.copqRate), 2.5), note: 'Hurda + tamir' },
-      { name: 'Hurda oranı', ref: '%0,5', act: has(op.scrapRate) ? `%${tr(op.scrapRate)}` : 'Veri yok', worse: lower(num(op.scrapRate), 0.5), note: '' },
-      { name: 'Tamir / rework oranı', ref: '%1,0', act: has(op.reworkRate) ? `%${tr(op.reworkRate)}` : 'Veri yok', worse: lower(num(op.reworkRate), 1), note: '' },
+      ...qualityKpis(d, lower),
       { name: 'Fazla mesai oranı', ref: '%3,0', act: has(op.overtimeRate) ? `%${tr(op.overtimeRate)}` : 'Veri yok', worse: lower(num(op.overtimeRate), 3), note: '' },
       { name: 'Teslim süresi (lead time)', ref: '7 gün', act: has(op.leadTime) ? `${tr(op.leadTime)} gün` : 'Veri yok', worse: lower(num(op.leadTime), 7), note: 'Siparişten sevkiyata' },
       { name: 'Setup sıklığı', ref: '1–2 / vardiya', act: has(op.setupFrequency) ? `${tr(op.setupFrequency)} / hafta` : 'Veri yok', worse: null, note: '' },
@@ -437,7 +473,8 @@ export class SectionRenderer {
 
     const parts: string[] = [];
     if (has(op.oee)) parts.push(`%${tr(op.oee)} OEE`);
-    if (has(op.copqRate)) parts.push(`%${tr(op.copqRate)} kalitesizlik oranı`);
+    const qq = d.metrics?.qla?.quality;
+    if (qq ? qq.total > 0 : has(op.copqRate)) parts.push(`%${qq ? fmtNum(qq.copqPctOfTurnover) : tr(op.copqRate)} kalitesizlik maliyeti / ciro`);
     const text = (parts.length
       ? `Mevcut ${parts.join(' ve ')} değerleri, operasyonel kayıpların finansal etkisinin yüksek olduğunu göstermektedir. `
       : 'Operasyonel veriler kısmen ölçülebildiğinden değerlendirme saha gözlemlerine dayanmaktadır. ')

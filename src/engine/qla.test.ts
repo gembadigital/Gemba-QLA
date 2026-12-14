@@ -134,10 +134,10 @@ test('kapasite büyüme fırsatı kayıp havuzuna eklenmez', () => {
 });
 
 test('OEE setup/arıza ile ayrıştırılır, kalite kaybı tekrar sayılmaz', () => {
-  const q = computeQla({ ...base, oeePct: 62, setupTimePct: 12, breakdownPct: 8, scrapPct: 10, reworkPct: 8, setupPerWeek: 0 });
+  const q = computeQla({ ...base, oeePct: 62, setupTimePct: 12, breakdownPct: 8, scrapPct: 10, reworkPct: 8, setupPerWeek: 0, overtimePct: 0, oeeTargetPct: undefined });
   assert.deepEqual(q.oeeBreakdown, { availability: 80, performance: 94.5, quality: 82 });
-  const direct = q.bases.enerji + q.bases.bakim;
-  // Talep kanıtı yok → yalnızca doğrudan maliyet (Enerji + Bakım), genel gider yok
+  const direct = q.bases.enerji;
+  // Talep kanıtı ve mesai yok → yalnızca duruş enerjisi; bakım (sabit gider) ve genel gider yok
   assert.equal(q.lossByKey.durus, Math.round(0.12 * direct));
   assert.equal(q.lossByKey.ariza, Math.round(0.08 * direct));
   // İlave kapasite havuz dışında fırsat olarak görünür
@@ -243,4 +243,26 @@ test('zaman kayıplarından ek çıktı hedef OEE açığını aşamaz', () => {
   assert.ok(sum <= (65 - 57) / 57 * 100 + 0.2, `toplam ek çıktı %${sum}`);
   const loose = computeQla({ ...x, oeeTargetPct: 95 });
   assert.ok(loose.capacityLines.reduce((s, c) => s + c.outputPct, 0) > sum);
+});
+
+test('mükerrer 1: hedef OEE açığından kalite kaybı düşülür (hurda/rework ile çifte sayılmaz)', () => {
+  const x = { ...base, oeePct: 60, setupPerWeek: 0, planRealizationPct: 50, overtimePct: 0 };
+  const clean = computeQla(x), withScrap = computeQla({ ...x, scrapPct: 5 });
+  assert.ok(withScrap.lossByKey.kapasite < clean.lossByKey.kapasite);
+});
+
+test('mükerrer 2: serbest kapasite önce mesaiyi karşılar, kalanı ek satışa gider', () => {
+  const x = { ...base, oeePct: 62, setupTimePct: 12, breakdownPct: 8, setupPerWeek: 0, planRealizationPct: 60, oeeTargetPct: undefined }; // plan açığı + mesai > serbest kapasite
+  const noOt = computeQla({ ...x, overtimePct: 0 }), ot = computeQla({ ...x, overtimePct: 15 });
+  const pool = (q: ReturnType<typeof computeQla>) => q.capacityLines.reduce((s, c) => s + c.inPool, 0);
+  assert.ok(pool(ot) < pool(noOt));
+  assert.ok(ot.lossByKey.mesai > 0);
+});
+
+test('mükerrer 3: ek üretime dönüşen duruş süresinin enerjisi ayrıca tasarruf sayılmaz; bakım sayılmaz', () => {
+  const x = { ...base, oeePct: 62, setupTimePct: 12, breakdownPct: 8, setupPerWeek: 0, overtimePct: 0, oeeTargetPct: undefined };
+  const full = computeQla({ ...x, planRealizationPct: 40 }); // plan açığı tüm serbest kapasiteyi karşılar
+  const durusCap = full.capacityLines.find(c => c.key === 'durus')!;
+  assert.equal(full.lossByKey.durus, durusCap.inPool);
+  assert.doesNotMatch(full.losses.find(l => l.key === 'durus')!.formula, /Bakım/);
 });

@@ -1,7 +1,7 @@
 // Gemba QLA: yerel önbellek (localStorage) + bulut veritabanı (Neon, sunucudaki /api/db uçları üzerinden)
 // Implements a normalized relational structure linked by CompanyID (Foreign Key)
 import { dbApi, dbWrite, enc } from './lib/dbApi';
-import type { QualityItems } from './engine/quality';
+import type { QualityItems, LegacyMode } from './engine/quality';
 
 export interface Company {
   companyId: string; // UUID
@@ -51,6 +51,8 @@ export interface OperationData {
   reworkRate: string;
   /** Kalite kayıpları kırılımı (proses/teknolojik fire, hurda, ret, rework). Yoksa scrapRate/reworkRate'ten türetilir. */
   qualityItems?: QualityItems;
+  /** Eski hurda %/rework % verisinin durumu (doğrulanmadı / hesap dışı). Eski alanlar hiç değiştirilmez. */
+  legacyQualityMode?: LegacyMode;
   overtimeRate: string;
   leadTime: string;
   stockUnits?: string;
@@ -737,6 +739,7 @@ export const GembaDB = {
         reworkRate: operationFields.reworkRate ?? existingOp?.reworkRate ?? '',
         // Veri koruma: alan gönderilmezse mevcut kırılım korunur
         ...((operationFields.qualityItems ?? existingOp?.qualityItems) ? { qualityItems: operationFields.qualityItems ?? existingOp?.qualityItems } : {}),
+        ...((operationFields.legacyQualityMode ?? existingOp?.legacyQualityMode) ? { legacyQualityMode: operationFields.legacyQualityMode ?? existingOp?.legacyQualityMode } : {}),
         overtimeRate: operationFields.overtimeRate ?? existingOp?.overtimeRate ?? '',
         leadTime: operationFields.leadTime ?? existingOp?.leadTime ?? '',
         stockUnits: operationFields.stockUnits ?? existingOp?.stockUnits ?? '',

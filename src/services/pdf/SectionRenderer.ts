@@ -40,39 +40,55 @@ const PRIORITY_COLOR: Record<string, string> = { Kritik: COLOR.bad, 'Yüksek': C
 /** Sayfa numaraları (içindekiler için) */
 export type TocMap = Record<string, number>;
 
-/** Kalite göstergeleri: COPQ (maliyet / ciro) + 5 kalite başlığı ayrı. Fiziksel oranlar birimiyle, toplanmadan. */
+/** Kalite göstergeleri: brüt kalite kaybı / ciro + başlık başına oran (birimiyle, toplanmadan), eski veri ve brüt potansiyel. */
 function qualityKpis(d: ReportData, lower: (v: number, ref: number) => boolean | null) {
   const op = d.operation;
   const q = d.metrics?.qla?.quality;
   const unit = unitOf(d.metrics?.currency || 'TRY');
   if (!q) {
     return [
-      { name: 'Kalitesizlik oranı (COPQ)', ref: '%2,5', act: has(op.copqRate) ? `%${tr(op.copqRate)}` : 'Veri yok', worse: lower(num(op.copqRate), 2.5), note: 'Hurda + tamir' },
-      { name: 'Hurda oranı', ref: '%0,5', act: has(op.scrapRate) ? `%${tr(op.scrapRate)}` : 'Veri yok', worse: lower(num(op.scrapRate), 0.5), note: '' },
-      { name: 'Tamir / rework oranı', ref: '%1,0', act: has(op.reworkRate) ? `%${tr(op.reworkRate)}` : 'Veri yok', worse: lower(num(op.reworkRate), 1), note: '' },
+      { name: 'Kalitesizlik oranı (eski alan)', ref: '-', act: has(op.copqRate) ? `%${tr(op.copqRate)}` : 'Veri yok', worse: null, note: 'Doğrulama gerekiyor' },
     ];
   }
   const REF: Partial<Record<string, number>> = { hurda: 0.5, rework: 1 };
-  const rows = [{
-    name: 'Kalitesizlik maliyeti / ciro (COPQ)', ref: '%2,5',
-    act: q.total > 0 ? `%${fmtNum(q.copqPctOfTurnover)}` : 'Veri yok',
-    worse: q.total > 0 ? q.copqPctOfTurnover > 2.5 : null,
-    note: q.total > 0 ? `Yıllık ${moneyShort(q.total, unit)} · 5 kalite başlığının toplamı` : '',
+  const rows: { name: string; ref: string; act: string; worse: boolean | null; note: string }[] = [{
+    name: 'Brüt kalite kaybı / ciro', ref: '%2,5',
+    act: q.total > 0 ? `%${fmtNum(q.pctOfTurnover, 2)}` : 'Veri yok',
+    worse: q.total > 0 ? q.pctOfTurnover > 2.5 : null,
+    note: q.total > 0 ? `Yıllık brüt ${moneyShort(q.total, unit)} · hurda satış geliri düşülmedi` : '',
   }];
   for (const l of q.lines) {
     const ref = REF[l.kind];
-    const isRate = l.method === 'oran' && l.ratePct > 0;
+    const isRate = l.method === 'oran' && l.ratePct !== null;
+    // Referans (adet bazlı sektör değeri) yalnızca oran üretim birimindeyse karşılaştırılır
+    const comparable = ref !== undefined && isRate && l.status === 'hesaplandi' && l.unit === (op.productionUnit || 'Adet');
     const act = l.status === 'veri-yok' ? 'Veri yok'
-      : l.status === 'dahil' ? (isRate ? `%${fmtNum(l.ratePct)} ${l.unit}` : 'Bilgi')
+      : l.status === 'hatali' ? 'Hatalı giriş'
       : l.status === 'eksik' ? 'Eksik veri'
-      : isRate ? `%${fmtNum(l.ratePct)} ${l.unit}` : 'Yıllık tutar';
+      : isRate ? `%${fmtNum(l.ratePct as number, 3)} ${l.unit}` : 'Yıllık tutar';
     const meta = [l.source, l.year].filter(Boolean).join(', ');
-    const note = l.status === 'dahil' ? (l.retClass === 'rework' ? 'Rework içinde sayıldı' : 'Hurda içinde sayıldı')
-      : l.status === 'hesaplandi' ? `Yıllık ${moneyShort(l.amount, unit)}${meta ? ` · ${meta}` : ''}`
+    const note = l.status === 'dahil' ? (l.retClass === 'rework' ? 'Rework içinde sayıldı (tekrar eklenmedi)' : 'Hurda içinde sayıldı (tekrar eklenmedi)')
+      : l.status === 'hesaplandi' ? `Yıllık ${moneyShort(l.amount, unit)}${l.kind === 'teknolojik' ? ` · azaltılabilir ${l.reduciblePct === null ? 'pay yok' : `%${fmtNum(l.reduciblePct)}`}` : ''}${meta ? ` · ${meta}` : ''}`
       : '';
     rows.push({
-      name: `  ${l.label}`, ref: ref !== undefined && isRate && l.status !== 'dahil' ? `%${fmtNum(ref)}` : '-',
-      act, worse: ref !== undefined && isRate && l.status === 'hesaplandi' ? l.ratePct > ref : null, note,
+      name: `  ${l.label}`, ref: comparable ? `%${fmtNum(ref as number)}` : '-',
+      act, worse: comparable ? (l.ratePct as number) > (ref as number) : null, note,
+    });
+  }
+  const lg = q.legacy;
+  if (lg) {
+    rows.push({
+      name: '  Eski kalite verisi', ref: '-',
+      act: [lg.scrapPct > 0 ? `hurda %${fmtNum(lg.scrapPct, 3)}` : '', lg.reworkPct > 0 ? `rework %${fmtNum(lg.reworkPct, 3)}` : ''].filter(Boolean).join(', ') || `%${fmtNum(lg.copqPct, 2)}`,
+      worse: null,
+      note: lg.mode === 'haric' ? 'Hesap dışı bırakıldı' : `Doğrulama gerekiyor${lg.scrapCounted || lg.reworkCounted ? ` · hesapta ${moneyShort((lg.scrapCounted ? lg.scrapAmount : 0) + (lg.reworkCounted ? lg.reworkAmount : 0), unit)}` : ' · hesaba katılmıyor'}`,
+    });
+  }
+  if (q.hasTargets) {
+    rows.push({
+      name: '  Brüt iyileştirme potansiyeli (yıllık)', ref: 'Temkinli – güçlü',
+      act: `${moneyShort(q.potentialLow, unit)} – ${moneyShort(q.potentialHigh, unit)}`, worse: null,
+      note: 'Garanti edilmiş nakit tasarrufu / net kâr artışı değildir',
     });
   }
   return rows;
@@ -474,7 +490,7 @@ export class SectionRenderer {
     const parts: string[] = [];
     if (has(op.oee)) parts.push(`%${tr(op.oee)} OEE`);
     const qq = d.metrics?.qla?.quality;
-    if (qq ? qq.total > 0 : has(op.copqRate)) parts.push(`%${qq ? fmtNum(qq.copqPctOfTurnover) : tr(op.copqRate)} kalitesizlik maliyeti / ciro`);
+    if (qq ? qq.total > 0 : has(op.copqRate)) parts.push(qq ? `%${fmtNum(qq.pctOfTurnover, 2)} brüt kalite kaybı / ciro` : `%${tr(op.copqRate)} kalitesizlik oranı (eski alan, doğrulanmamış)`);
     const text = (parts.length
       ? `Mevcut ${parts.join(' ve ')} değerleri, operasyonel kayıpların finansal etkisinin yüksek olduğunu göstermektedir. `
       : 'Operasyonel veriler kısmen ölçülebildiğinden değerlendirme saha gözlemlerine dayanmaktadır. ')

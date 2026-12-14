@@ -898,22 +898,22 @@ export const RoiAnalyzer: React.FC<RoiAnalyzerProps> = ({
                 </div>
               ) : null}
 
-              {/* KPI 3: Hurda ve COPQ Oranı */}
+              {/* KPI 3: Brüt kalite kaybı / ciro */}
               {copqRateNum && copqRateNum > 0 ? (
                 <div className="space-y-2 bg-slate-50/60 p-4 rounded-2xl border border-slate-100 shadow-sm flex flex-col justify-between" id="roi-kpi-copq">
                   <div>
                     <div className="flex justify-between items-start gap-2">
-                      <span className="font-bold text-slate-800 text-[11px] uppercase tracking-wider block">📉 KALİTESİZLİK (COPQ)</span>
+                      <span className="font-bold text-slate-800 text-[11px] uppercase tracking-wider block">📉 BRÜT KALİTE KAYBI / CİRO</span>
                       <span className="text-[9px] bg-rose-100 text-rose-900 font-bold px-2 py-0.5 rounded-md border border-rose-200 whitespace-nowrap">
                         -%{sel.def.kpi.copq} Düşüş
                       </span>
                     </div>
-                    <p className="text-[10px] text-slate-500 font-medium mt-1">Hurda, fire ve hatalı parça azaltma başarısı</p>
+                    <p className="text-[10px] text-slate-500 font-medium mt-1">Proses/teknolojik fire, ret, hurda ve rework brüt maliyeti / ciro</p>
                   </div>
                   <div className="space-y-1.5 mt-2">
                     <div className="flex justify-between text-[11px] font-semibold text-slate-600">
                       <span>Mevcut Durum</span>
-                      <span className="text-slate-900 font-bold">%{copqRateNum} COPQ</span>
+                      <span className="text-slate-900 font-bold">%{String(copqRateNum).replace('.', ',')}</span>
                     </div>
                     <div className="w-full h-2.5 bg-slate-200/70 rounded-full overflow-hidden">
                       <div className="h-full bg-slate-500 rounded-full" style={{ width: '100%' }}></div>
